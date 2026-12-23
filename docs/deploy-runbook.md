@@ -1,5 +1,11 @@
 # Trading Deployment Runbook
 
+> **This runbook deploys the Java service, which is no longer in production.**
+> Since 2026-12-23 16:33 UTC production runs the Rust service under systemd; see
+> [rust-cutover-runbook.md](rust-cutover-runbook.md). Use this file only as part
+> of a rollback, after the Rust service is disabled (section 4 there). The
+> owner 509 and DRA limits below still describe the authorized configuration.
+
 ## Scope
 
 This runbook covers deployment of the standalone Trading service and the

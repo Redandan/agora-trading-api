@@ -1,0 +1,26 @@
+[Unit]
+Description=Agora trading service (Rust, live ordering)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=900
+StartLimitBurst=5
+OnFailure=agora-trading-failed.service
+
+[Service]
+Type=forking
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/agora-trading-api-rust
+PIDFile=/home/ubuntu/agora-trading-api-rust/run/live.pid
+Environment=REUSE_JAVA_OKX_KEY=yes
+ExecStartPre=/bin/sh -c '! ss -ltn | grep -q ":8084 "'
+ExecStartPre=/bin/rm -f /home/ubuntu/agora-trading-api-rust/run/live.pid
+ExecStart=/usr/bin/env bash /home/ubuntu/agora-trading-api-rust/scripts/rust/run.sh start live
+Restart=on-failure
+RestartSec=30
+TimeoutStartSec=120
+TimeoutStopSec=120
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target

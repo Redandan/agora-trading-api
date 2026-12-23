@@ -1,6 +1,8 @@
 # Rust 直接替換 Java：切換手冊
 
-這份手冊**不是授權**。P6 仍需要使用者書面同意；在那之前只准備，不執行第 3 節以後的步驟。寫這份手冊時沒有連過正式機。
+**現況：正式機已於 2026-12-23 16:33 UTC 切換到 Rust**（commit `c3818aed`，沿用 Java 的 OKX key），由 systemd 管理。使用者同意了這次切換，以及開機自動啟動、掛掉自動重啟與 Telegram 異常通知。
+
+第 0–2 節是切換前的紀錄與重做時的檢查。之後的部署、重啟、回退仍各自需要使用者同意；這份手冊本身不是授權。
 
 做法是「停舊、啟新」，不是 blue/green。Java 和 Rust 不可同時能下單。
 
@@ -163,11 +165,14 @@ bash scripts/rust/run.sh stop off
    cd /home/ubuntu/agora-trading-api-rust
    ENV_FILE=/home/ubuntu/.env.trading.rust bash scripts/rust/cutover_check.sh
    ```
-6. 使用者確認後開啟下單：
+6. 使用者確認後，安裝 systemd 設定並開啟下單（port 8084）：
    ```bash
-   REUSE_JAVA_OKX_KEY=yes bash scripts/rust/run.sh start live      # port 8084
+   bash scripts/rust/ops/install.sh
+   sudo systemctl enable --now agora-trading-rust.service agora-trading-watch.timer
    ```
-   這個變數只能寫在指令上，寫進 env 檔無效。`run.sh` 會比對兩個 env 檔的 OKX key：相同時要求這個變數和 `.rust-active`，並拒絕 `JAVA_KEY_REVOKED=yes`。
+   服務執行的是 `run.sh start live`。`REUSE_JAVA_OKX_KEY=yes` 寫在 unit 的 `Environment=`（寫進 env 檔無效）；改用可選的撤銷做法時，要把它改成 `JAVA_KEY_REVOKED=yes`。`run.sh` 會比對兩個 env 檔的 OKX key：相同時要求這個變數和 `.rust-active`，並拒絕 `JAVA_KEY_REVOKED=yes`。
+
+   若已經用 `run.sh start live` 手動啟動，先 `bash scripts/rust/run.sh stop live`；8084 有人在聽時服務不會啟動。
 7. nginx 指到 8084（Java 原本可能在 8085）：
    ```bash
    cd /home/ubuntu/agora-trading-api && TRADING_PORT=8084 bash scripts/install_nginx_path.sh
@@ -182,7 +187,25 @@ bash scripts/rust/run.sh stop off
 
 `scripts/verify_server.sh` 是為 Java 寫的，切換後不要用它判定成敗。
 
-注意：Rust 用 `nohup` 啟動，和現在的 Java 一樣，**主機重開機不會自動起來**。
+### 切換後的日常操作
+
+| 檔案（repo `scripts/rust/ops/`） | 正式機位置 | 作用 |
+|---|---|---|
+| `agora-trading-rust.service` | `/etc/systemd/system/` | 開機啟動；失敗後 30 秒重啟，15 分鐘內最多 5 次 |
+| `agora-trading-failed.service` | 同上 | 放棄重啟時送 Telegram |
+| `agora-trading-watch.timer`、`.service` | 同上 | 每 5 分鐘跑 `watch.sh` |
+| `watch.sh`、`notify.sh` | `/home/ubuntu/agora-trading-ops/` | 查 `health/execution`，連續 2 次失敗告警，每 6 小時重複，恢復時通知；Telegram 設定讀 `.env.trading.rust` |
+
+- 看狀態：`systemctl status agora-trading-rust.service`、`journalctl -u agora-trading-rust.service`；程式 log 在 `run/live-*.log`。
+- 更新版本（需使用者同意，避開 UTC 00:00）：
+  ```bash
+  cd /home/ubuntu/agora-trading-api-rust && git fetch && git checkout <要上線的 commit>
+  bash scripts/rust/build.sh
+  sudo systemctl restart agora-trading-rust.service
+  ```
+  不要用 `run.sh start live` 手動啟動，systemd 不會接管它。ops 檔有改時再跑一次 `install.sh`。
+- `run.sh stop live` 是正常結束，systemd 不會立刻重啟，但服務仍是 enabled：重開機或 `systemctl restart` 會讓它回來，watch 也會告警。要停用就用第 4 節步驟 1 的指令。
+- 放棄重啟後，修好原因再 `sudo systemctl reset-failed agora-trading-rust.service && sudo systemctl start agora-trading-rust.service`。
 
 沿用原 key 時，前幾天每天對 OKX 成交的同時，也跑一次 `bash scripts/rust/run.sh status`，`java trading pids` 必須是空的。Java 若出現過，立刻停掉它，再依第 4 節的觸發條件判斷。
 
@@ -190,7 +213,14 @@ bash scripts/rust/run.sh stop off
 
 觸發條件（任一）：重複下單、成交沒有入帳、DRA 狀態還原失敗、行情停止超過兩根 bar、任何解釋不了的下單行為。
 
-1. `bash scripts/rust/run.sh stop live`，再用 `run.sh status` 確認已停。**沒確認停掉前不可啟 Java**，兩邊用的是同一把 key。停不掉時，**使用者**在 OKX 停用這把 key，兩邊都會無法下單。
+1. 停掉並停用 Rust，再確認：
+   ```bash
+   sudo systemctl disable --now agora-trading-watch.timer agora-trading-rust.service
+   systemctl is-active agora-trading-rust.service agora-trading-watch.timer     # 都不可是 active
+   systemctl is-enabled agora-trading-rust.service agora-trading-watch.timer    # 都要是 disabled
+   cd /home/ubuntu/agora-trading-api-rust && bash scripts/rust/run.sh status    # live not running
+   ```
+   只跑 `run.sh stop live` 不夠，重開機或 restart 會讓 Rust 回來。`status` 仍顯示 live running（手動啟動的）時，再跑 `run.sh stop live`。**沒確認停掉前不可啟 Java**，兩邊用的是同一把 key。停不掉時，**使用者**在 OKX 停用這把 key，兩邊都會無法下單。
 2. 跑 2.2（`ENV_FILE=/home/ubuntu/.env.trading.rust`）。有未完成訂單時，先到 OKX 用 client order id 查清楚並處理完，**不可**直接啟 Java。
 3. 把 Java 的 env 檔和 jar 移回：
    ```bash

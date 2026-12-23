@@ -1,0 +1,10 @@
+//! Pure trading logic ported from the Java service. No I/O, no clock, no network.
+
+pub mod dec;
+pub mod dra;
+pub mod execution;
+pub mod indicators;
+pub mod jmath;
+pub mod owner509;
+pub mod position;
+pub mod time;

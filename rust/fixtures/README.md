@@ -1,6 +1,6 @@
 # Java 行為基準（P0）
 
-由 `ParityFixtureExporterTest` 產生。輸入是固定亂數種子的**合成 K 線**，不含任何正式資料。Rust 版（P1）必須逐字重現。
+由 `ParityFixtureExporterTest` 產生。輸入是固定亂數種子的**合成 K 線**，不含任何正式資料。`rust/crates/core` 必須逐字重現：在 `rust/` 執行 `cargo test --release`。
 
 ## 重新產生
 
@@ -20,6 +20,7 @@ mvn test "-Dtest=ParityFixtureExporterTest" "-Dparity.out=$PWD/rust/fixtures"
 | `dra/steps.jsonl` | 第 2160 根起每根的狀態 SHA-256；有事件及每 168 根附 canonical JSON、signal、events | 字串逐位元組相同 |
 | `dra-capacity/` | 窄幅波動情境，走到虛擬容量上限 | 同上 |
 | `execution/cases.jsonl` | 淨數量、進場價、淨報酬、最低賣價、`clOrdId`、下單金額 | `BigDecimal.toString()` 字串相同（含 scale 與指數表示） |
+| `math/exp.txt` | `Math.exp` 的輸入與結果（x86_64 JVM） | 逐位元；`PARITY_EXP_FILE` 可換成更大的樣本檔 |
 
 `barIndex` 從 0 起算。`bars[0..2158]` 走 `warmup` + bootstrap replayer，第 2159 根前 seed 一次，之後每根走 `step`，順序同 `BtcDraRuntimeLaneService#bootstrap`。
 

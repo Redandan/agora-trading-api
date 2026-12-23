@@ -19,8 +19,8 @@
 | HTTP server | `axum` | |
 | HTTP client／WS | `reqwest`（rustls）、`tokio-tungstenite` | POST 下單明確關閉任何重送 |
 | 資料庫 | `sqlx`（MySQL），手寫 SQL | 要精確控制 `INSERT IGNORE`、`FOR UPDATE`、CAS、hint |
-| 金額 | `bigdecimal`，外包一層 `money` 模組 | 任意精度；`decimal(30,12)` 相乘超過 `rust_decimal` 的位數。`money` 模組實作 Java 的 RoundingMode 與 `toString`／`toPlainString` |
-| 指標與 NN | `f64`，照 Java 的運算順序 | `exp` 可能差 1 ulp，需逐 bar 比對（見第 5 節） |
+| 金額 | `core::dec`（`num-bigint` 上的薄層） | 任意精度；`decimal(30,12)` 相乘超過 `rust_decimal` 的位數。只實作用到的 Java `BigDecimal` 行為（scale、RoundingMode、`toString`／`toPlainString`） |
+| 指標與 NN | `f64`，照 Java 的運算順序 | Java `Math.exp` 與 `libm` 在最後一個位元有差，`core::jmath` 移植 HotSpot x86_64 所用的 Intel 實作 |
 | JSON | `serde`，DRA state 用專用序列化器 | 逐位元組重現 Jackson 輸出 |
 | 日誌 | `tracing` | 格式重新定義，同步改 log 檢查腳本 |
 | TLS 根憑證 | `webpki-roots` 或系統憑證庫 | 取代 Java TLS preflight；切換前在伺服器實測連線 |
@@ -55,6 +55,16 @@ rust/
 | P6 | 切換（第 6 節） | 使用者書面同意 | 是 | 是 |
 
 每段一個 PR，Java 程式在 P6 穩定前不刪。期間 Java 若改動策略或下單邏輯，必須同步更新 fixtures，建議改寫期間凍結 Java 功能變更。
+
+### P1 狀態（2026-12-23）
+
+`rust/crates/core` 完成，合成資料的 Java fixtures 全部零差異：509 指標／NN／intent 3415 根逐位元、兩條 DRA 狀態鏈各 6001 步（含每步重啟還原）、下單前算式、`Math.exp` 6000 筆（另一次性比對 200 萬筆）。
+
+**P1 完成條件尚未全部達成**：A–E 都還沒用正式資料驗過（匯出方式見 `rust/fixtures/README.md`）。另外：
+
+- `core::jmath` 只對應 x86_64 的 JVM。正式機若不是 x86_64，Java 的 `exp` 結果可能不同，需先確認架構。
+- TV509 的 `clOrdId` 在 Java 是私有方法，沒有 fixtures，只照格式移植。
+- 延後：attempt 狀態轉移（Java 正式路徑未使用）與下單流程寫入的 marker → P5；帳戶風險觀察、DRA 合約描述 → P2。OCO 收養的 marker 寫入依第 7 節不移植，僅保留判讀。
 
 ## 5. 一致性怎麼驗證
 

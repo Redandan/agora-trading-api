@@ -175,6 +175,26 @@ class ParityFixtureExporterTest {
         return counts;
     }
 
+    /** {@code Math.exp} inputs and results as raw bits; Rust ports the same Intel routine. */
+    @Test
+    void expVectors() throws IOException {
+        Random random = new Random(509);
+        double[] edges = {0.0, -0.0, 1e-300, -1e-20, 2000, -2000, Double.NaN, Double.NEGATIVE_INFINITY};
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < 6000; i++) {
+            double x = switch (i % 4) {
+                case 0 -> (random.nextDouble() - 0.5) * 20;
+                case 1 -> (random.nextDouble() - 0.5) * 2;
+                case 2 -> (random.nextDouble() - 0.5) * 1200;
+                default -> (random.nextDouble() - 0.5) * 80;
+            };
+            if (i < edges.length) x = edges[i];
+            out.append(String.format("%016x %016x%n", Double.doubleToLongBits(x),
+                    Double.doubleToLongBits(Math.exp(x))).replace("\r", ""));
+        }
+        write("math/exp.txt", out.toString());
+    }
+
     @Test
     void executionArithmetic() throws IOException {
         Random random = new Random(42);

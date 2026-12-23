@@ -1,0 +1,212 @@
+# Rust 改寫：遷移計畫
+
+狀態：**草案，待使用者確認**。未開始實作。現況盤點見 [rust-rewrite-inventory.md](rust-rewrite-inventory.md)。
+
+## 1. 原則
+
+1. **行為不變。** 策略訊號、金額與數量、下單條件與 Java 一致。看起來像缺陷的行為也先照抄，修正另案處理。
+2. **任何時刻只有一邊能下單。** 由 OKX API key 權限保證，不只靠程序紀律。
+3. **新舊不重疊。** 現行 blue/green 會讓兩個實例同時跑；Java→Rust 切換不可用這個方式。
+4. **接手既有狀態，不重新開始。** `bt_live_signal`、attempt、DRA evidence 原樣沿用。
+5. **不改 schema、不刪表。** 需要新表時另外徵求同意。
+6. 正式切換一定要使用者另外明確同意。
+
+## 2. 技術選型
+
+| 用途 | 選擇 | 理由 |
+|---|---|---|
+| 非同步 | `tokio` | |
+| HTTP server | `axum` | |
+| HTTP client／WS | `reqwest`（rustls）、`tokio-tungstenite` | POST 下單明確關閉任何重送 |
+| 資料庫 | `sqlx`（MySQL），手寫 SQL | 要精確控制 `INSERT IGNORE`、`FOR UPDATE`、CAS、hint |
+| 金額 | `bigdecimal`，外包一層 `money` 模組 | 任意精度；`decimal(30,12)` 相乘超過 `rust_decimal` 的位數。`money` 模組實作 Java 的 RoundingMode 與 `toString`／`toPlainString` |
+| 指標與 NN | `f64`，照 Java 的運算順序 | `exp` 可能差 1 ulp，需逐 bar 比對（見第 5 節） |
+| JSON | `serde`，DRA state 用專用序列化器 | 逐位元組重現 Jackson 輸出 |
+| 日誌 | `tracing` | 格式重新定義，同步改 log 檢查腳本 |
+| TLS 根憑證 | `webpki-roots` 或系統憑證庫 | 取代 Java TLS preflight；切換前在伺服器實測連線 |
+
+版本在實作時鎖定於 `Cargo.lock`。
+
+## 3. 模組切分
+
+放在本 repo 的 `rust/`（建議，見第 7 節）。binary 名稱沿用 `agora-trading-api`，部署腳本靠它辨識程序。
+
+```
+rust/
+  crates/core/     純邏輯，無 IO：money、時間、指標、509、DRA 引擎、
+                   出場與風控政策、clOrdId、attempt 狀態轉移、狀態序列化
+  crates/adapters/ OKX、Binance、MySQL、通知通道；每個都有 trait 與假實作
+  crates/app/      組裝、排程、策略 registry、HTTP、MCP、advice
+```
+
+- 「能不能下單」做成型別：下單 client 只有在 `execution=live` 時才會被建立；其他模式拿到的實作一律回錯，且不載入交易權限的 key。
+- 「能不能寫 DB」同樣分開：影子模式只有唯讀實作。
+
+## 4. 分段
+
+| 段 | 內容 | 完成條件 | 會下單 | 寫正式 DB |
+|---|---|---|---|---|
+| P0 | 凍結基準：跑現有 Java 測試；加匯出工具（只讀匯出的資料），產出 fixtures | fixtures 進 repo，含每根 bar 的指標、NN、訊號、DRA state | 否 | 否 |
+| P1 | `core`：money、指標、509、DRA 引擎、政策、clOrdId、序列化；移植純邏輯測試 | 第 5 節 A–E 全部零差異 | 否 | 否 |
+| P2 | 行情、唯讀 OKX、DB 讀取、health、MCP 10 工具、內部報告、advice | 端點輸出與 Java 對照一致 | 否 | 否 |
+| P3 | 通知層（第 8 節） | 假通道下的情境測試通過 | 否 | 否 |
+| P4 | 影子模式：對同樣輸入跑決策，結果寫本機檔案 | 連續 14 天無未解釋差異，且涵蓋至少一次 DRA 狀態的跨日更新 | 否 | 否 |
+| P5 | 下單與對帳：509、DRA、attempt、帳本 | 故障注入情境全通過（第 5 節 F） | 否（假 OKX；demo 帳戶視第 7 節決定） | 否（本機測試 DB） |
+| P6 | 切換（第 6 節） | 使用者書面同意 | 是 | 是 |
+
+每段一個 PR，Java 程式在 P6 穩定前不刪。期間 Java 若改動策略或下單邏輯，必須同步更新 fixtures，建議改寫期間凍結 Java 功能變更。
+
+## 5. 一致性怎麼驗證
+
+| 項目 | 方法 | 通過標準 |
+|---|---|---|
+| A. 509 指標與 NN | 同一份 2017-08-17 起的日線，Java 匯出每根 `rsi/BB/MACD/volMA/nn`，Rust 重算 | `f64` 逐 bit 相同；若 `exp` 有 ulp 差，改用相同實作再比，不接受「誤差很小」 |
+| B. 509 訊號 | 既有 42 筆 golden intent（`docs/tradingview/`）加 A 的全序列 | intent 的日期、種類、權重完全相同 |
+| C. DRA 狀態 | 匯出 `bt_runtime_decision_evidence` 與 `md_kline`；每一小時用 Java 的前一狀態加該根 bar 算下一狀態 | canonical JSON 與 SHA-256 逐位元組相同；另驗 Rust 能還原每一筆 Java 狀態 |
+| D. 金額與數量進位 | 表格測試涵蓋每個 scale／RoundingMode；用歷史成交收據重算淨量、進場價、PnL；隨機輸入跑 Java/Rust 差分 | 字串完全相同 |
+| E. `clOrdId`、marker、enum | 用歷史 `bt_live_signal`、attempt 列反推並重建 | 字串完全相同 |
+| F. 下單冪等與對帳 | 假 OKX + 本機 MySQL：逾時、斷線、回應遺失、部分成交、手續費延遲、查無、送單中重啟、兩個程序同時跑、接手 Java 寫下的半途狀態 | 任何情境下同一意圖最多送出一次；帳本與 Java 相同 |
+| G. OKX 請求 | 比對簽章字串與 request body（固定時間與假 key） | 逐字相同（含毫秒為 0 時的時間格式） |
+| H. MCP／報告 | 同一資料下對照回應，抓 Java 的 `tools/list` 當基準 | 欄位與部署驗證腳本要求的子字串相同；`/analysis` 內容對 Telegram HTML 安全 |
+
+現有 Java 測試可直接當案例來源，優先：`SpotExecutionAttemptPolicyTest`、`TradingViewLiveRecoveryTest`、`BtcDra*Test`、`SpotFillReceiptEvidenceTest`。
+
+歷史資料不完整時，Rust 版要明確告警，不可只呈現「沒有訊號」。這是通知行為的新增，不改交易決策。
+
+### 影子模式的限制
+
+影子程序**不可寫任何共用表**：
+- 寫 `md_kline` 會搶走 bar，Java 那次就不評估，可能漏買或漏賣。
+- 寫 `bt_decision_audit` 或 evidence 會污染 Java 的去重與狀態。
+
+所以影子程序自己訂閱行情、結果寫本機檔，DB 只用 `SELECT` 權限帳號。分兩步：先在本機對匯出資料重播；再視第 7 節決定是否在伺服器旁路執行。OKX 只用唯讀 key。
+
+## 6. 切換與回退
+
+### 防止兩邊同時下單
+
+1. **API key 隔離（主要防線）**：Rust 用新的 OKX key。影子階段是唯讀權限。切換時撤銷 Java 那把 key 的交易權限，誤啟動的 Java 就下不了單。
+2. **不重疊**：先停所有 Java 實例（8084 與 8085），確認程序不存在，再啟 Rust。
+3. **阻止舊部署**：切換的 commit 讓 `deploy.sh` 不再啟動 Java。
+4. Rust 自身啟動時取 MySQL advisory lock，避免兩個 Rust 實例。這不能擋 Java，所以不是主要防線。
+
+因此部署方式要從 blue/green 改成「停舊、啟新」，會有短暫停機。停機應避開 UTC 整點與 00:00（日線與小時線收盤），否則該根 bar 不會被評估。Rust 版之後的日常部署同樣不重疊。
+
+### 切換前檢查
+
+- 沒有 `RESERVED`／`SUBMITTING`／`SUBMISSION_UNKNOWN`／`PROVIDER_ACCEPTED` 的 attempt，沒有手續費 `PENDING`。
+- 沒有未解決的 509 `BUY_RESERVED`／`SELL_RESERVED` 列。
+- 沒有還掛著 OCO 的部位（若決定不搬 OCO）。
+- DB 中最新 DRA 狀態能被 Rust 還原且雜湊相符。
+- 正式環境變數逐一對照，特別是 `TRADING_RUNTIME_EVIDENCE_ENABLED`。
+- OKX 餘額與帳本對帳一致，記下 12 筆（屆時實際筆數）部位快照。
+
+### 切換當下
+
+先以 `execution=off` 啟動 Rust，確認 health、行情、狀態還原、對帳讀取正常，使用者確認後才改成 `live`。
+
+### 回退
+
+1. 停 Rust，撤銷 Rust key 的交易權限。
+2. 檢查上面的未完成清單。有未完成訂單時先在 OKX 查清楚，不可直接啟 Java。
+3. 恢復 Java key 交易權限，部署切換前的 commit。
+
+回退成立的前提：Rust 寫下的每一列 Java 都讀得懂。P5 要有「Rust 寫、Java 讀」的反向測試（含 DRA 狀態雜湊）。
+
+## 7. 需要你決定
+
+| # | 問題 | 建議 |
+|---|---|---|
+| 1 | 同一個 repo 還是新 repo？ | 同 repo 的 `rust/`：fixtures、文件、部署腳本在一起，回退容易 |
+| 2 | Donchian SHADOW（目前 OFF）要搬嗎？ | 不搬。兩個相關 MCP 工具回覆「已停用」或移除（移除會改工具數） |
+| 3 | OCO poller、private WS、orphan reconciler（關閉中）要搬嗎？ | 不搬，前提是確認沒有掛 OCO 的部位。DRA 對帳時鐘照搬 |
+| 4 | AgoraMarket 匯率 client（沒人呼叫）要拿掉嗎？ | 拿掉，同步改 `AGENTS.md`、`SERVICE_BOUNDARY.md`、部署腳本 |
+| 5 | DRA 既有狀態：逐位元組相容，還是寫一次性轉換？ | 相容。轉換要改正式資料，回退也更難 |
+| 6 | 已知的疑似缺陷（下列）要順便修嗎？ | 切換前不修；切換穩定後逐項另案 |
+| 7 | P0／P4 需要正式資料：給唯讀 DB 帳號，或由你匯出檔案？ | 先匯出檔案 |
+| 8 | P4 影子程序要在伺服器上跑嗎？（等於一次部署） | P0–P3 完成後再決定 |
+| 9 | P5 要用 OKX demo 帳戶驗證真實 API 行為嗎？（需要你建立 demo key） | 要。假 OKX 測不出欄位格式錯誤 |
+| 10 | 通知：只換掉程式，還是連 Telegram 這個管道也換掉？ | 保留 Telegram，重寫通知層 |
+| 11 | 要能在聊天裡下指令／按按鈕嗎？ | 第一版只送出；見第 8 節 |
+| 12 | 哪些 MCP 客戶端在用 `/api/mcp`？ | 請告知；決定回傳編碼能否整理 |
+| 13 | 改寫期間凍結 Java 版功能變更？ | 凍結，緊急修復除外 |
+
+第 6 項的清單：
+- 509 買單送出前沒有查詢也沒有 claim。
+- `bt_live_signal` 整筆覆寫、沒有版本欄位。
+- DRA 沒有任何 Telegram 告警（新通知層可加，不影響交易，建議做）。
+- WS 重連 5 次後永久停止、沒有停滯偵測。
+- Binance 日線沒有回補路徑；啟動不補評估；509 失敗當天不重試。
+- 時間標籤 `+08:00` 與實際 UTC 不符。
+- `/api/mcp/message` 未受保護（Rust 版天然不存在）。
+
+## 8. 通知層設計（只設計，未實作、未送訊息）
+
+### 現況問題
+
+- 掛單建議直接呼叫 Telegram，不寫 `tg_notification_log`。
+- 正式機 `TRADING_BTC_ORDER_ADVICE_NOTIFICATIONS_ENABLED=false`（2026-10-07 起），但驗收文件仍寫已啟用；狀態停在待發送，外面分不出是靜音還是故障。
+- `tg_notification_log` 只保留約一個月且與其他服務共用；`INFO` 紀錄只代表已入佇列，不代表送達。
+- 佇列在記憶體，失敗不重送，重啟即遺失。
+- 多層靜音（vacation、市場類、分桶冷卻）各自判斷。
+- `TELEGRAM_HTTP_PROXY` 實際無效。
+
+### 設計
+
+**單一出口。** 業務程式只能發出 `Notice`，不能直接碰 Telegram。
+
+```
+Notice { kind, severity, dedupe_key, title, body, facts, created_at }
+      → policy（啟用？靜音？冷卻？重複？）
+      → outbox（持久化）
+      → sender（通道 trait：Telegram、假通道、日後其他）
+```
+
+**每則都有結果。** 狀態：`QUEUED → SENT(message_id)`，或 `SUPPRESSED(原因)`、`RETRYING(次數, 下次時間)`、`FAILED(錯誤)`、`UNKNOWN`。被關閉或靜音的也要寫紀錄與原因。
+
+**儲存。** 本機 SQLite 檔（單一實例，不需改共用 DB）。保留期間自訂，建議 1 年。為了相容，送出的訊息仍照舊寫一筆 `tg_notification_log`。
+
+**重試。** 429 照 `retry_after`；5xx 與連線失敗指數退避；4xx 直接 `FAILED`。Telegram 沒有冪等鍵，請求送出後逾時記 `UNKNOWN`：`CRITICAL` 重送並標「可能重複」，其他不重送。
+
+**去重與合併。** `dedupe_key` 加冷卻時間，規則集中一處。`CRITICAL` 不受冷卻與假期靜音影響。
+
+**看得到狀態。**
+- 啟動時送一則摘要：版本、各通知類別開或關。
+- 每日摘要：策略狀態、部位、昨日送出／抑制／失敗各幾則、最後一次行情時間。沒收到摘要就代表系統有問題。
+- 報告端點與 MCP 安全狀態列出通道健康與最近失敗（新增欄位需確認不影響驗證腳本）。
+- Telegram 本身故障時從 Telegram 收不到告警，所以 health 端點也要反映；是否加第二通道併入第 10 題。
+
+**通知失敗不影響交易。** 寫 outbox 失敗只記 log，不阻擋下單流程。
+
+**新增告警**（現在沒有）：DRA 送單不明／對帳卡住、行情停滯或 WS 停止重連、歷史資料不完整、策略評估例外、DRA 狀態還原失敗。
+
+### 參考舊專案 CryptoTradingBot（唯讀，2025-02-16 `ff5cdeb`）
+
+| 做法 | 是否沿用 |
+|---|---|
+| 固定主選單與指令清單（`/start`、`/help`、`/status`、`/signal`…）、按鈕集中定義成 enum | 沿用設計，前提是能接收訊息 |
+| 版型與傳送分開（`MessageTemplates`、按訊息類型的 builder） | 沿用。Rust 用每種 `kind` 一個純函式渲染，可做快照測試 |
+| 分段標題、條列、末尾更新時間 | 沿用。時間統一標明時區 |
+| 查詢失敗回固定錯誤訊息並附主選單 | 沿用 |
+| 未知指令提示用 `/help` | 沿用 |
+| 業務程式直接組訊息送出、沒有紀錄、去重、重試 | 不沿用 |
+| 指令沒有限制誰可以用 | 不沿用。若做互動，只接受白名單 chat id |
+| 版型含止損、倉位建議、做空等本服務沒有的欄位 | 不沿用 |
+
+該專案的 `TelegramMessageFormatter.java` 只略讀方法清單與部分內容；沒有讀任何設定檔。
+
+**互動功能的限制。** 依 `SERVICE_BOUNDARY.md`，webhook 與指令分派屬 AgoraMarketAPI。同一個 bot 只能有一個接收端，本服務不能另外 polling。要做按鈕有兩條路：AgoraMarketAPI 轉呼叫本服務的唯讀端點（建議，需改那個 repo），或本服務另開一個 bot。互動一律唯讀，不提供任何下單指令。
+
+## 9. 主要風險
+
+| 風險 | 影響 | 對策 |
+|---|---|---|
+| 切換時重複下單 | 真金損失 | key 隔離、不重疊、切換前檢查 |
+| DRA 狀態雜湊不符 | DRA 停擺 | P1 用全部歷史 evidence 驗證，切換前再驗一次 |
+| 509 浮點差異 | 之後訊號全部偏移 | 全歷史逐 bit 比對 |
+| 影子程序污染共用表 | Java 漏單 | 唯讀 DB 帳號 |
+| 正式機環境與文件不同 | 行為不一致 | 切換前逐一核對實際值 |
+| 改寫期間 Java 又改 | 基準漂移 | 凍結功能變更 |
+| 509 訊號一天一次、實盤樣本少 | 影子期間可能沒有任何買賣訊號 | 主要靠歷史重播與故障注入，不把影子期當成下單路徑的證明 |
+
+最後一項要特別注意：影子模式只能證明「決策相同」，下單與對帳的正確性靠 P5 的測試。

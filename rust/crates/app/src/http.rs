@@ -128,6 +128,21 @@ async fn health(app: &App) -> Response {
     )
 }
 
+/// Separate from the overall health, so a Telegram outage never fails a deployment check.
+fn notification_health(app: &App) -> Response {
+    let up = app.notifier.as_ref().is_some_and(|n| n.healthy());
+    let status = if up {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    reply(
+        status,
+        ACTUATOR,
+        json!({"status": if up { "UP" } else { "DOWN" }}),
+    )
+}
+
 async fn route(
     app: &App,
     peer: SocketAddr,
@@ -150,6 +165,7 @@ async fn route(
             "/actuator/health/liveness" | "/actuator/health/readiness" => {
                 return reply(StatusCode::OK, ACTUATOR, json!({"status": "UP"}))
             }
+            "/actuator/health/notifications" => return notification_health(app),
             "/actuator/info" => return reply(StatusCode::OK, ACTUATOR, json!({})),
             _ => {}
         }
@@ -220,7 +236,7 @@ async fn safety_text(app: &App) -> Option<String> {
 }
 
 /// The overview keeps going when one of its sources fails.
-async fn current_situation(app: &App) -> String {
+pub async fn current_situation(app: &App) -> String {
     let inventory = positions::open_positions(&app.db, &app.okx)
         .await
         .unwrap_or_default();
@@ -237,6 +253,7 @@ async fn reports(app: &App, report: &str, query: Option<&str>, headers: &HeaderM
         "analysis",
         "weekly",
         "market-signal-risk/drilldown",
+        "notifications",
     ];
     if !known.contains(&report) {
         return StatusCode::FORBIDDEN.into_response();
@@ -268,6 +285,10 @@ async fn reports(app: &App, report: &str, query: Option<&str>, headers: &HeaderM
         },
         "analysis" => match app.advice.current(&app.db, &app.okx).await {
             Ok(view) => content("analysis", view.message()),
+            Err(error) => refused(error),
+        },
+        "notifications" => match crate::notify::status(app.notifier.as_ref()) {
+            Ok(status) => ok(status),
             Err(error) => refused(error),
         },
         "current" => content("current", current_situation(app).await),

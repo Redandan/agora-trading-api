@@ -199,7 +199,7 @@ P4 影子模式必須在 aarch64 上建置與執行；切換前的比對也以 a
 - 時間標籤 `+08:00` 與實際 UTC 不符。
 - `/api/mcp/message` 未受保護（Rust 版天然不存在）。
 
-## 8. 通知層設計（只設計，未實作、未送訊息）
+## 8. 通知層設計（P3 已實作，只用假通道測過）
 
 ### 現況問題
 
@@ -255,6 +255,32 @@ Notice { kind, severity, dedupe_key, title, body, facts, created_at }
 該專案的 `TelegramMessageFormatter.java` 只略讀方法清單與部分內容；沒有讀任何設定檔。
 
 **互動功能的限制。** 依 `SERVICE_BOUNDARY.md`，webhook 與指令分派屬 AgoraMarketAPI。同一個 bot 只能有一個接收端，本服務不能另外 polling。要做按鈕有兩條路：AgoraMarketAPI 轉呼叫本服務的唯讀端點（建議，需改那個 repo），或本服務另開一個 bot。互動一律唯讀，不提供任何下單指令。
+
+### P3 結果（2026-12-23）
+
+`rust/crates/notify`：`Notice` → 規則 → 本機 SQLite outbox → 通道（Telegram 或假通道）。假通道情境測試通過；另以本機假 Telegram 跑過整個服務（啟動摘要、掛單建議、每日摘要各送一則，建議狀態轉為 `TELEGRAM_ACCEPTED`）。P2 對照仍是 51/54。沒有送出任何真訊息。
+
+**預設不送。** 要送必須明確設 `TRADING_NOTIFY_CHANNEL=telegram`（只有 token 不夠）。
+
+| 變數 | 預設 |
+|---|---|
+| `TRADING_NOTIFY_CHANNEL` | `off` |
+| `TRADING_NOTIFY_DISABLED_KINDS`（逗號分隔） | 空 |
+| `TRADING_NOTIFY_MUTE`（假期靜音，`CRITICAL` 除外） | `false` |
+| `TRADING_NOTIFY_OUTBOX_FILE` | `~/.agora-state/notifications.sqlite` |
+| `TRADING_NOTIFY_RETENTION_DAYS` | `365` |
+| `TRADING_NOTIFY_DAILY_HOUR`（台灣時間） | `9` |
+
+掛單建議另受 `TRADING_BTC_ORDER_ADVICE_NOTIFICATIONS_ENABLED` 控制。新增端點：`/api/trading/internal/reports/notifications`、`/api/actuator/health/notifications`（不影響整體 health）。
+
+與上面設計不同或沒做到：
+
+- 沒有寫相容用的 `tg_notification_log`：本段不得寫共用庫。切換前要決定是否需要。
+- 已接上的通知只有啟動摘要、每日摘要、行情停滯（讀 `md_kline`）和掛單建議。DRA 訂單不明、DRA 狀態還原失敗、策略評估例外、歷史不完整只有版型與規則，來源在 P4／P5。WebSocket 停止重連的告警未做（服務不訂閱）。
+- MCP 安全狀態沒有新增欄位（保持與 Java 一致），改用上面的兩個新端點。
+- 假期靜音是開關，不是 Java 的正規表示式。超過 4096 字的訊息記 `FAILED`（每日摘要會先截短）。
+- 互動按鈕未做（需改 AgoraMarketAPI）。第二通道未做（第 10 題）。
+- 切換時 Java 與 Rust 不可同時開通知，否則重複發送。
 
 ## 9. 主要風險
 

@@ -1,16 +1,16 @@
-//! The read-only half of the trading service: reports, advice and MCP. It places no order
-//! and writes nothing to the database.
+//! The read-only half of the trading service: reports, advice, notifications and MCP. It
+//! places no order and writes nothing to the database.
 
 mod advice;
 mod config;
 mod http;
 mod mcp;
+mod notify;
 mod report;
 mod text;
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::time::Duration;
 
 use agora_adapters::db::{self, Db};
 use agora_adapters::okx::Okx;
@@ -22,6 +22,8 @@ pub struct App {
     pub db: Db,
     pub okx: Okx,
     pub advice: advice::Service,
+    /// `None` when the outbox cannot be opened.
+    pub notifier: Option<agora_notify::Notifier<notify::Sender>>,
     pub started_at: String,
 }
 
@@ -45,24 +47,15 @@ fn build() -> Result<App, String> {
         monitor_enabled: config.advice_monitor_enabled,
         notifications_enabled: config.advice_notifications_enabled,
     });
+    let notifier = notify::build(&config)?;
     Ok(App {
+        notifier,
         db: database,
         okx,
         advice,
         started_at: text::instant(Utc::now()),
         config,
     })
-}
-
-/// Refreshes the advice state every five minutes, as `BtcOrderAdviceMonitor` does.
-async fn monitor(app: Arc<App>) {
-    tokio::time::sleep(Duration::from_secs(60)).await;
-    loop {
-        if let Err(error) = app.advice.current(&app.db, &app.okx).await {
-            tracing::warn!("[BtcOrderAdvice] refresh unavailable: {error}");
-        }
-        tokio::time::sleep(Duration::from_secs(300)).await;
-    }
 }
 
 #[tokio::main]
@@ -74,12 +67,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .init();
     let app = Arc::new(build()?);
-    if app.config.advice_monitor_enabled {
-        if app.config.advice_notifications_enabled {
-            tracing::warn!("[BtcOrderAdvice] notifications are not ported; nothing will be sent");
-        }
-        tokio::spawn(monitor(app.clone()));
-    }
+    tokio::spawn(notify::run(app.clone()));
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", app.config.port)).await?;
     tracing::info!("listening on {}", listener.local_addr()?);
     axum::serve(

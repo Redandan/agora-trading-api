@@ -27,7 +27,7 @@ pub fn market(m: &Market) -> Value {
     })
 }
 
-fn advice(a: &Advice) -> Value {
+pub fn advice(a: &Advice) -> Value {
     json!({
         "policyVersion": a.policy_version,
         "asOf": moment(a.as_of),
@@ -113,7 +113,7 @@ fn read_market(n: &Value) -> Option<Market> {
     })
 }
 
-fn read_advice(n: &Value) -> Option<Advice> {
+pub fn read_advice(n: &Value) -> Option<Advice> {
     let economics = match &n["economics"] {
         Value::Null => None,
         e => Some(Economics {

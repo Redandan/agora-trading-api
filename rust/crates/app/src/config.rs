@@ -36,6 +36,23 @@ pub struct Config {
     pub advice_valid_minutes: i64,
     pub advice_state_file: String,
     pub cors_origins: Vec<String>,
+    pub notify: NotifyConfig,
+}
+
+/// Not `Debug`: it holds the bot token.
+#[derive(Clone)]
+pub struct NotifyConfig {
+    /// Nothing is sent unless this says `telegram`; a token alone is not enough.
+    pub telegram: bool,
+    pub token: String,
+    pub chat_id: String,
+    pub api_base_url: String,
+    pub disabled: Vec<String>,
+    pub muted: bool,
+    pub outbox_file: String,
+    pub retention_days: i64,
+    /// Hour of the day, Taiwan time.
+    pub daily_hour: u32,
 }
 
 /// A set variable wins even when empty, as a Spring placeholder does.
@@ -131,6 +148,25 @@ impl Config {
             .map(|origin| origin.trim().to_string())
             .filter(|origin| !origin.is_empty())
             .collect(),
+            notify: NotifyConfig {
+                telegram: choice("TRADING_NOTIFY_CHANNEL", "OFF", &["OFF", "TELEGRAM"])?
+                    == "TELEGRAM",
+                token: var("TELEGRAM_BOT_TOKEN", ""),
+                chat_id: var("TELEGRAM_BOT_CHANNEL_ID", &var("TELEGRAM_CHANNEL_ID", "")),
+                api_base_url: var("TELEGRAM_API_BASE_URL", "https://api.telegram.org"),
+                disabled: var("TRADING_NOTIFY_DISABLED_KINDS", "")
+                    .split(',')
+                    .map(|name| name.trim().to_ascii_uppercase())
+                    .filter(|name| !name.is_empty())
+                    .collect(),
+                muted: flag("TRADING_NOTIFY_MUTE")?,
+                outbox_file: var(
+                    "TRADING_NOTIFY_OUTBOX_FILE",
+                    &format!("{home}/.agora-state/notifications.sqlite"),
+                ),
+                retention_days: integer("TRADING_NOTIFY_RETENTION_DAYS", "365")?,
+                daily_hour: integer("TRADING_NOTIFY_DAILY_HOUR", "9")?,
+            },
         };
         let risk = RiskMode::parse(&config.dra_risk_mode)
             .map_err(|_| "TRADING_BTC_DRA_RISK_MODE must be AGGRESSIVE or CONSERVATIVE")?;

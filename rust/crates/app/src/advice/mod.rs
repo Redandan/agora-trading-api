@@ -1,6 +1,5 @@
-//! The advice service: refresh, revision rule and the durable state file
-//! (`BtcOrderAdviceService`). Telegram delivery is not ported; a pending notification
-//! stays pending in the state and is never reported as delivered.
+//! The advice service: refresh, revision rule, delivery through the notifier and the
+//! durable state file (`BtcOrderAdviceService`).
 
 mod codec;
 mod reader;
@@ -12,6 +11,8 @@ use std::time::Duration;
 use agora_adapters::db::Db;
 use agora_adapters::okx::Okx;
 use agora_core::advice::{self, Advice, Market, Policy};
+use agora_notify::{Channel, Kind, Notice, Notifier, Status};
+use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
@@ -74,6 +75,8 @@ pub struct Service {
     guard: Mutex<()>,
 }
 
+const GROUP: &str = "advice";
+
 fn unavailable_state() -> String {
     "BTC advice state is unavailable or locked".into()
 }
@@ -131,6 +134,96 @@ impl Service {
         file.try_lock()
             .map_err(|_| "BTC advice is being refreshed by another process".to_string())?;
         Ok(file)
+    }
+
+    /// Hands a pending revision to the notifier. Only the monitor calls this.
+    pub async fn publish<C: Channel>(
+        &self,
+        notifier: &Notifier<C>,
+        at: DateTime<Utc>,
+    ) -> Result<(), String> {
+        if !self.settings.monitor_enabled {
+            return Ok(());
+        }
+        let _in_process = self.guard.lock().await;
+        let _file = self.lock()?;
+        let Some(state) = load(&self.path)? else {
+            return Ok(());
+        };
+        if !state.pending_notification {
+            return notifier.cancel(GROUP, at);
+        }
+        if at.naive_utc() >= state.advice.valid_until {
+            return Ok(());
+        }
+        let text = advice::format(
+            at.naive_utc(),
+            state.revision,
+            &state.change,
+            &state.previous_plan,
+            &state.advice,
+            state.advice.market.as_ref(),
+        );
+        let mut notice = Notice::new(Kind::Advice, format!("advice:{}", state.revision), text, at);
+        notice.group = Some(GROUP.into());
+        notice.expires_at = Some(state.advice.valid_until.and_utc());
+        notice.payload = Some(compact(
+            &json!({"revision": state.revision, "advice": codec::advice(&state.advice)}),
+        ));
+        notifier.submit(&notice).map(|_| ())
+    }
+
+    /// Writes what happened to the latest delivery back into the state file.
+    pub async fn settle<C: Channel>(&self, notifier: &Notifier<C>) -> Result<(), String> {
+        let _in_process = self.guard.lock().await;
+        let _file = self.lock()?;
+        let Some(mut state) = load(&self.path)? else {
+            return Ok(());
+        };
+        let outbox = notifier.outbox();
+        if let Some(record) = outbox.last_delivered(GROUP)? {
+            let sent: Option<(i64, Advice)> = record
+                .payload
+                .as_deref()
+                .and_then(|text| serde_json::from_str::<Value>(text).ok())
+                .and_then(|node| {
+                    Some((
+                        node["revision"].as_i64()?,
+                        codec::read_advice(&node["advice"])?,
+                    ))
+                });
+            let known = state.delivered_advice.as_ref().map(|a| a.as_of);
+            if let Some((revision, shown)) = sent {
+                if known.is_none_or(|as_of| shown.as_of > as_of)
+                    && revision > state.delivered_revision
+                    && revision <= state.revision
+                {
+                    let confirmed = record.status == Status::Sent;
+                    // Without a receipt the reader may still have it, so it is not resent.
+                    state.delivered_advice = Some(shown);
+                    if confirmed {
+                        state.delivered_revision = revision;
+                    }
+                    if revision == state.revision {
+                        state.pending_notification = false;
+                        state.delivery_status = if confirmed {
+                            "TELEGRAM_ACCEPTED"
+                        } else {
+                            "DELIVERY_UNKNOWN"
+                        }
+                        .into();
+                    }
+                    return persist(&self.path, &state);
+                }
+            }
+        }
+        let latest = outbox.latest(&format!("advice:{}", state.revision))?;
+        let waiting = latest.is_some_and(|r| matches!(r.status, Status::Retrying | Status::Failed));
+        if waiting && state.pending_notification && state.delivery_status == "PENDING" {
+            state.delivery_status = "DELIVERY_PENDING_RETRY".into();
+            persist(&self.path, &state)?;
+        }
+        Ok(())
     }
 
     pub async fn current(&self, db: &Db, okx: &Okx) -> Result<View, String> {
@@ -202,4 +295,103 @@ fn accept(path: &Path, previous: Option<State>, candidate: Advice) -> Result<Sta
     };
     persist(path, &updated)?;
     Ok(updated)
+}
+
+#[cfg(test)]
+mod tests {
+    use agora_notify::{FakeChannel, Outbox, Policy as Delivery, SendOutcome};
+    use chrono::Duration as Span;
+
+    use super::*;
+
+    fn policy() -> Policy {
+        Policy {
+            trade_fraction: agora_core::dec::Dec::lit("0.25"),
+            cash_share: agora_core::dec::Dec::lit("0.5"),
+            valid_minutes: 60,
+        }
+    }
+
+    /// A service whose state file holds one pending revision.
+    fn pending(name: &str) -> Service {
+        // One folder per test: the temporary file name is per process.
+        let folder =
+            std::env::temp_dir().join(format!("agora-advice-{}-{name}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join(format!("{name}.json"));
+        let _ = fs::remove_file(&file);
+        let service = Service::new(Settings {
+            policy: policy(),
+            state_file: file.to_string_lossy().into_owned(),
+            monitor_enabled: true,
+            notifications_enabled: true,
+        });
+        let candidate = advice::unavailable(now(), &policy(), "測試");
+        accept(&service.path, None, candidate).unwrap();
+        service
+    }
+
+    fn notifier(script: Vec<SendOutcome>, channel_on: bool) -> Notifier<FakeChannel> {
+        let delivery = Delivery {
+            channel_on,
+            ..Delivery::default()
+        };
+        let outbox = Outbox::in_memory().unwrap();
+        Notifier::new(outbox, FakeChannel::answering(script), delivery, Utc::now()).unwrap()
+    }
+
+    async fn round(service: &Service, notifier: &Notifier<FakeChannel>, after: i64) -> State {
+        let at = Utc::now() + Span::seconds(after);
+        service.publish(notifier, at).await.unwrap();
+        notifier.dispatch_one(at).await.unwrap();
+        service.settle(notifier).await.unwrap();
+        load(&service.path).unwrap().unwrap()
+    }
+
+    #[tokio::test]
+    async fn delivery_is_recorded_only_after_a_receipt() {
+        let service = pending("receipt");
+        let n = notifier(vec![SendOutcome::Transient("HTTP 502".into())], true);
+        let state = round(&service, &n, 0).await;
+        assert_eq!(state.delivery_status, "DELIVERY_PENDING_RETRY");
+        assert!(state.pending_notification && state.delivered_advice.is_none());
+        let state = round(&service, &n, 10).await;
+        assert_eq!(state.delivery_status, "TELEGRAM_ACCEPTED");
+        assert_eq!(state.delivered_revision, 1);
+        assert!(!state.pending_notification && state.delivered_advice.is_some());
+        round(&service, &n, 20).await;
+        assert_eq!(n.channel().messages().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_unanswered_advice_is_not_sent_again() {
+        let service = pending("unanswered");
+        let n = notifier(vec![SendOutcome::Unknown("timeout".into())], true);
+        let state = round(&service, &n, 0).await;
+        assert_eq!(state.delivery_status, "DELIVERY_UNKNOWN");
+        assert_eq!(state.delivered_revision, 0);
+        assert!(!state.pending_notification);
+        round(&service, &n, 600).await;
+        assert_eq!(n.channel().messages().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_muted_advice_stays_pending_and_says_why() {
+        let service = pending("muted");
+        let n = notifier(vec![], false);
+        let state = round(&service, &n, 0).await;
+        assert_eq!(state.delivery_status, "PENDING");
+        assert!(state.pending_notification);
+        let rows = n.outbox().all().unwrap();
+        assert_eq!(rows[0].detail.as_deref(), Some("NO_CHANNEL"));
+        assert!(n.channel().messages().is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_expired_advice_is_dropped() {
+        let service = pending("expired");
+        let n = notifier(vec![], true);
+        round(&service, &n, 3601).await;
+        assert!(n.channel().messages().is_empty());
+    }
 }

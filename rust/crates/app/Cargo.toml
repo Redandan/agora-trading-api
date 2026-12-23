@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 agora-core = { path = "../core" }
 agora-adapters = { path = "../adapters" }
+agora-notify = { path = "../notify" }
 axum = "0.8"
 chrono = { version = "0.4", default-features = false, features = ["alloc", "clock"] }
 serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }

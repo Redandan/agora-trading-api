@@ -1,5 +1,6 @@
 //! Pure trading logic ported from the Java service. No I/O, no clock, no network.
 
+pub mod advice;
 pub mod dec;
 pub mod dra;
 pub mod execution;

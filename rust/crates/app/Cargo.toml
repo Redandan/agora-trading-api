@@ -1,0 +1,20 @@
+[package]
+name = "agora-app"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "agora-trading-api"
+path = "src/main.rs"
+
+[dependencies]
+agora-core = { path = "../core" }
+agora-adapters = { path = "../adapters" }
+axum = "0.8"
+chrono = { version = "0.4", default-features = false, features = ["alloc", "clock"] }
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time", "net", "fs"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

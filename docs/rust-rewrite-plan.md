@@ -150,6 +150,21 @@ P4 影子模式必須在 aarch64 上建置與執行；切換前的比對也以 a
 
 回退成立的前提：Rust 寫下的每一列 Java 都讀得懂。P5 要有「Rust 寫、Java 讀」的反向測試（含 DRA 狀態雜湊）。
 
+### P2 結果（2026-12-23）
+
+做法：同一個本機 MySQL（合成資料）加假 OKX，Java 與 Rust 背靠背打同一組 54 個請求比對。比對前只去掉每次執行都會變的時間、行情年齡、JSON 鍵順序與 CRLF。
+
+`unresolved` 與 `clean` 兩組資料、以及 OKX 餘額／行情／Grid 三種失敗，各為 51/54 相同。其中三種失敗情境是兩邊同樣回錯或 `MISSING_PROOF`。假 OKX 沒有收到任何 POST。
+
+仍不同或沒做到：
+
+- `analyzeBtcDonchianShadowGoldenParity`、`getBtcDonchianShadowReadiness` 回固定的已停用內容（依第 2 項決定）。
+- `/api` 以外的路徑：兩邊都是 404，Java 附 Tomcat HTML，Rust 是空內容。
+- 資料庫錯誤訊息裡的類別名稱不同（沒有 Java 例外名稱）。
+- 行情 WebSocket client 已寫好、只對本機測試伺服器測過，服務啟動時**不訂閱**：Java 收到 K 線會寫 `md_kline`，寫入留到 P4。
+- advice 監控只更新本機狀態檔，Telegram 通知沒有移植（P3）。Rust 與 Java 不可共用狀態檔（兩邊的檔案鎖互不相擋）。
+- 尚未驗證：正式資料、真實 OKX 私有 API、ARM64、資料庫斷線時的各端點行為。
+
 ## 7. 決定事項
 
 2026-12-23 使用者回覆「照建議」，下表建議欄即為決定。例外：

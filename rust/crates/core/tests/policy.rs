@@ -3,7 +3,12 @@
 use agora_core::dec::Dec;
 use agora_core::dra::*;
 use agora_core::execution::*;
+use agora_core::lifecycle::{
+    check_owned_sell_quantity, is_outstanding, realized_pnl_delta, required_exit_price,
+    rounding_correction, state_from_provider, weighted_exit_price, FeeStatus, Side, State,
+};
 use agora_core::position::*;
+use agora_core::risk::{exact_canary_limits, RiskMode};
 use agora_core::time::{at, NaiveDateTime, TimeDelta};
 
 fn d(text: &str) -> Dec {
@@ -352,4 +357,144 @@ fn untrusted_bars_and_states_are_refused() {
     assert!(from_json(&json.replace("\"armCount\":1,", "")).is_err());
     assert!(from_json("{}").is_err());
     assert!(from_json("not json").is_err());
+}
+
+#[test]
+fn an_ambiguous_submission_cannot_return_to_submitting() {
+    assert!(State::Submitting.can_transition(State::SubmissionUnknown));
+    assert!(State::SubmissionUnknown.can_transition(State::ProviderAccepted));
+    assert!(!State::SubmissionUnknown.can_transition(State::Submitting));
+    assert!(!State::ReconciledPartial.can_transition(State::Submitting));
+}
+
+#[test]
+fn attempts_stay_outstanding_until_state_and_fee_are_settled() {
+    for state in [
+        State::Reserved,
+        State::Submitting,
+        State::SubmissionUnknown,
+        State::ProviderAccepted,
+    ] {
+        assert!(
+            is_outstanding(state, FeeStatus::Reconciled, true),
+            "{}",
+            state.name()
+        );
+    }
+    assert!(is_outstanding(
+        State::ReconciledFilled,
+        FeeStatus::Pending,
+        true
+    ));
+    assert!(!is_outstanding(
+        State::ReconciledFilled,
+        FeeStatus::Reconciled,
+        true
+    ));
+    assert!(!is_outstanding(State::Rejected, FeeStatus::Pending, false));
+}
+
+#[test]
+fn provider_states_map_like_java() {
+    let state = |side, text, filled, remaining| {
+        state_from_provider(side, text, &d(filled), &d(remaining)).unwrap()
+    };
+    use Side::{Buy, Sell};
+    assert_eq!(state(Buy, "filled", "1", "1"), State::ReconciledFilled);
+    assert_eq!(
+        state(Sell, "filled", "1", "0.00000001"),
+        State::ReconciledFilled
+    );
+    assert_eq!(
+        state(Sell, "FILLED", "1", "0.00000002"),
+        State::ReconciledPartial
+    );
+    assert_eq!(state(Sell, "canceled", "0", "1"), State::Rejected);
+    assert_eq!(
+        state(Buy, "mmp_canceled", "0.1", "0"),
+        State::ReconciledPartial
+    );
+    assert_eq!(
+        state(Buy, "partially_filled", "0.1", "0"),
+        State::ProviderAccepted
+    );
+    assert!(state_from_provider(Buy, "", &d("0"), &d("0")).is_err());
+}
+
+#[test]
+fn every_sub_satoshi_tail_is_floored_never_rounded_up() {
+    for quantity in [
+        "0.00035360001",
+        "0.00035360499",
+        "0.000353605",
+        "0.00035360604",
+        "0.00035360999",
+    ] {
+        same(position_quantity(&d(quantity)).unwrap(), "0.00035360");
+    }
+    assert!(position_quantity(&d("-1")).is_err());
+}
+
+#[test]
+fn a_rounded_row_is_corrected_once_and_only_for_rounding() {
+    let net = d("0.00035360604");
+    let rounded = d("0.00035361");
+    same(
+        rounding_correction(&rounded, &rounded, &net)
+            .unwrap()
+            .unwrap(),
+        "0.00035360",
+    );
+    let fixed = d("0.00035360");
+    assert_eq!(rounding_correction(&fixed, &fixed, &net).unwrap(), None);
+    assert!(rounding_correction(&d("0.1"), &d("0.1"), &net).is_err());
+    assert!(rounding_correction(&rounded, &fixed, &net).is_err());
+}
+
+#[test]
+fn a_sell_cannot_exceed_the_quantity_the_receipt_delivered() {
+    let net = d("0.00035360604");
+    assert!(check_owned_sell_quantity(&net, &[], &d("0.00035361")).is_err());
+    assert!(check_owned_sell_quantity(&net, &[], &d("0.00035360")).is_ok());
+    assert!(check_owned_sell_quantity(&net, &[d("0.00030000")], &d("0.00005360")).is_ok());
+    assert!(check_owned_sell_quantity(&net, &[d("0.00030000")], &d("0.00005361")).is_err());
+    assert!(check_owned_sell_quantity(&net, &[d("0.001")], &d("0")).is_err());
+}
+
+#[test]
+fn sell_accounting_rounds_like_java() {
+    let delta = ReconciliationDelta {
+        fill_quantity: d("0.00020000"),
+        gross_quote_amount: d("13.10000000"),
+        fee_usdt: d("0.01310000"),
+    };
+    same(
+        realized_pnl_delta(&delta, &d("60000")).unwrap(),
+        "1.08690000",
+    );
+    same(
+        weighted_exit_price(&d("19.5"), &d("0.0003")).unwrap(),
+        "65000.00000000",
+    );
+    same(required_exit_price(&d("100")), "105.15768395");
+    assert!(weighted_exit_price(&d("1"), &d("0")).is_err());
+}
+
+#[test]
+fn risk_mode_sizes_new_buys_and_never_defaults_from_bad_input() {
+    for bad in ["AGRESSIVE", "", " ", "conservative"] {
+        assert!(RiskMode::parse(bad).is_err());
+    }
+    let base = d("30.00");
+    same(
+        RiskMode::Aggressive.new_buy_notional(&base).unwrap(),
+        "30.00",
+    );
+    same(
+        RiskMode::Conservative.new_buy_notional(&base).unwrap(),
+        "15.00",
+    );
+    assert!(exact_canary_limits(&d("30"), &d("30.00")));
+    assert!(!exact_canary_limits(&d("60"), &d("30")));
+    assert!(!exact_canary_limits(&d("30"), &d("60")));
 }

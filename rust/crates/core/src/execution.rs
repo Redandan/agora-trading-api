@@ -3,6 +3,7 @@
 
 use crate::dec::{Dec, Rounding};
 use crate::dra;
+use crate::lifecycle::Side;
 use crate::time::NaiveDateTime;
 
 /// A value that must never happen. Callers must stop rather than substitute a default.
@@ -58,12 +59,6 @@ pub fn dra_sell_client_order_id(
     } else {
         format!("{base}A{attempt_sequence:03}")
     })
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Side {
-    Buy,
-    Sell,
 }
 
 /// Owner 509 ids are one per side and daily bar.

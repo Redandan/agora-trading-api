@@ -64,7 +64,8 @@ rust/
 
 - `core::jmath` 只對應 x86_64 的 JVM。正式機若不是 x86_64，Java 的 `exp` 結果可能不同，需先確認架構。
 - TV509 的 `clOrdId` 在 Java 是私有方法，沒有 fixtures，只照格式移植。
-- 延後：attempt 狀態轉移（Java 正式路徑未使用）與下單流程寫入的 marker → P5；帳戶風險觀察、DRA 合約描述 → P2。OCO 收養的 marker 寫入依第 7 節不移植，僅保留判讀。
+- Java service 裡的純判斷（交易所狀態對應、自有數量、進位修正、賣出損益、風險模式）已抽到 `core::lifecycle` 與 `core::risk`。多數在 Java 是私有方法，沒有 fixtures，只以移植的測試值與讀碼比對，P5 的故障注入要再覆蓋一次。
+- 延後：下單流程寫入的 marker 與資料列操作 → P5；帳戶風險觀察、帳本證據判定、績效統計、DRA 合約描述 → P2。OCO 收養的 marker 寫入依第 7 節不移植，僅保留判讀。
 
 ## 5. 一致性怎麼驗證
 

@@ -409,3 +409,7 @@ Notice { kind, severity, dedupe_key, title, body, facts, created_at }
 | 509 訊號一天一次、實盤樣本少 | 影子期間可能沒有任何買賣訊號 | 主要靠歷史重播與故障注入，不把影子期當成下單路徑的證明 |
 
 最後一項要特別注意：影子模式只能證明「決策相同」，下單與對帳的正確性靠 P5 的測試。
+
+## 正式機比對發現的判定差異（2026-12-23，已修）
+
+`getOpenSpotPositions` 的已平倉績效有一筆（TV509）Java 判為 `UNRECONCILED_BASE_QUANTITY_OR_DUST`，Rust 判為已對帳。原因是 Rust 帳本的容許值寫成 1e-8，Java `SpotFillReceiptEvidence.near` 是 1e-12。帳本的回條計算改成照 Java：容許值、base 手續費換算 USDT 時四捨五入到 8 位、分配量檢查、錯誤代碼、接受字串型數字。只有唯讀報表用這段；509 成交入帳原本就照 Java，DRA 出場用的 1e-8 對應 Java 自己的 `DUST_QTY`。

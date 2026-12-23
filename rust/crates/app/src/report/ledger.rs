@@ -13,9 +13,10 @@ use crate::text::{instant, now, plain};
 
 const RECEIPT_SCHEMA: &str = "SPOT_FILL_V1";
 
+/// `SpotFillReceiptEvidence.near`.
 fn near(a: Option<&Dec>, b: Option<&Dec>) -> bool {
     match (a, b) {
-        (Some(a), Some(b)) => a.sub(b).abs().compare(&Dec::lit("0.00000001")).is_le(),
+        (Some(a), Some(b)) => a.sub(b).abs().compare(&Dec::lit("0.000000000001")).is_le(),
         _ => false,
     }
 }
@@ -65,35 +66,42 @@ fn cash_flow(
     if !buy && currency != "USDT" {
         return Err("UNSUPPORTED_SELL_FEE_CURRENCY");
     }
+    let base = currency == "BTC";
     let fee = signed_fee.abs();
-    let owned = if buy && currency == "BTC" {
+    // The OKX adapter states a base fee in USDT at eight decimals.
+    let expected_usdt = if base {
+        fee.mul(&price)
+            .set_scale(8, agora_core::dec::Rounding::HalfUp)
+    } else {
+        fee.clone()
+    };
+    let expected_net = if buy && base {
         gross.sub(&fee)
     } else {
         gross.clone()
     };
-    let usdt = if currency == "BTC" {
-        fee.mul(&price)
-    } else {
-        fee.clone()
-    };
-    if !near(Some(&net), Some(&owned))
-        || !near(Some(fee_usdt), Some(&usdt))
-        || allocated.sub(&net).compare(&Dec::lit("0.00000001")).is_gt()
-    {
-        return Err("PROVIDER_FILL_CALCULATION_MISMATCH");
+    if !near(Some(&expected_usdt), Some(fee_usdt)) || !near(Some(&expected_net), Some(&net)) {
+        return Err("PROVIDER_FEE_OR_NET_QUANTITY_MISMATCH");
+    }
+    let total = if buy { &net } else { &gross };
+    if allocated.compare(total).is_gt() || buy && !near(Some(&allocated), Some(&net)) {
+        return Err("INVALID_FILL_ALLOCATION");
     }
     let ratio = allocated
-        .div(&net, 16, agora_core::dec::Rounding::HalfUp)
-        .ok_or("MISSING_PROVIDER_FILL_FIELDS")?;
-    let mut cash = price.mul(&gross);
-    if currency == "USDT" {
-        cash = if buy { cash.add(&fee) } else { cash.sub(&fee) };
-    }
+        .div(total, 24, agora_core::dec::Rounding::HalfUp)
+        .ok_or("INVALID_FILL_ALLOCATION")?;
+    let quote = price.mul(&gross);
+    // A base fee on a buy lowers the BTC received, so it is already in the cost.
+    let cash = if buy {
+        quote.add(&if base { Dec::zero() } else { fee })
+    } else {
+        quote.sub(&fee).mul(&ratio)
+    };
     Ok(CashFlow {
         order_id: order_id.to_string(),
         buy,
         quantity: allocated,
-        cash: cash.mul(&ratio),
+        cash,
         fee: fee_usdt.mul(&ratio),
     })
 }
@@ -102,15 +110,15 @@ fn receipt(node: &Value) -> Result<CashFlow, &'static str> {
     if as_text(&node["schema"]) != RECEIPT_SCHEMA || as_text(&node["provider"]) != "OKX" {
         return Err("MISSING_RECEIPT_SCHEMA");
     }
+    // Java reads a number written as text too.
     let decimal = |key: &str| {
-        node[key]
-            .is_number()
+        (node[key].is_number() || node[key].is_string())
             .then(|| Dec::parse(&as_text(&node[key])))
             .flatten()
     };
     let text = |key: &str| node[key].as_str();
     cash_flow(
-        text("providerOrderId").unwrap_or(""),
+        &as_text(&node["providerOrderId"]),
         text("side").unwrap_or(""),
         decimal("averagePrice").as_ref(),
         decimal("grossQuantity").as_ref(),
@@ -594,4 +602,85 @@ pub async fn report(db: &Db) -> Result<String, DbError> {
         instant(Utc::now())
     ));
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn receipt_row(
+        id: i64,
+        side: &str,
+        gross: &str,
+        net: &str,
+        fee: &str,
+        currency: &str,
+    ) -> Audit {
+        let price = if side == "BUY" { "100000" } else { "110000" };
+        let fee_usdt = if currency == "BTC" { "0.03000000" } else { fee };
+        let allocated = if side == "BUY" { net } else { gross };
+        Audit {
+            id,
+            strategy_id: Some(TV_STRATEGY_ID),
+            live_signal_id: Some(1),
+            event_type: RECEIPT_SCHEMA.into(),
+            reason: None,
+            bar_open_time: None,
+            event_time: None,
+            context_json: Some(format!(
+                r#"{{"schema":"SPOT_FILL_V1","provider":"OKX","side":"{side}",
+                "providerOrderId":"{id}","averagePrice":{price},"grossQuantity":{gross},
+                "netQuantity":{net},"signedFee":-{fee},"feeCurrency":"{currency}",
+                "feeUsdt":{fee_usdt},"allocatedQuantity":{allocated}}}"#
+            )),
+        }
+    }
+
+    fn sold(quantity: &str) -> Result<Proven, String> {
+        tv_lifecycle(
+            1,
+            &[
+                receipt_row(1, "BUY", "0.0003", "0.0002997", "0.0000003", "BTC"),
+                receipt_row(2, "SELL", quantity, quantity, "0.03", "USDT"),
+            ],
+        )
+    }
+
+    /// `SpotFillReceiptEvidence.near` allows 1e-12. A few satoshi-thousandths left over are
+    /// not reconciled, although they are below one satoshi.
+    #[test]
+    fn a_residual_below_one_satoshi_is_not_reconciled_as_in_java() {
+        assert_eq!(
+            sold("0.00029969613").err().unwrap(),
+            "UNRECONCILED_BASE_QUANTITY_OR_DUST:residualBtc=0.00000000387"
+        );
+        assert!(sold("0.0002997").is_ok());
+        assert!(sold("0.000299699999").is_ok());
+        assert!(sold("0.000299699998").is_err());
+    }
+
+    /// Java computes the base fee in USDT at eight decimals before comparing it.
+    #[test]
+    fn a_base_fee_is_rounded_to_eight_decimals_before_it_is_compared() {
+        let flow = |fee_usdt: &str| {
+            let lit = Dec::lit;
+            cash_flow(
+                "1",
+                "BUY",
+                Some(&lit("64123.4")),
+                Some(&lit("0.0003")),
+                Some(&lit("0.000299699877")),
+                Some(&lit("-0.000000300123")),
+                Some("BTC"),
+                Some(&lit(fee_usdt)),
+                Some(&lit("0.000299699877")),
+            )
+            .map(|_| ())
+        };
+        assert_eq!(flow("0.01924491"), Ok(()));
+        assert_eq!(
+            flow("0.01924490"),
+            Err("PROVIDER_FEE_OR_NET_QUANTITY_MISMATCH")
+        );
+    }
 }

@@ -87,19 +87,26 @@ rust/target/release/agora-shadow compare /home/ubuntu/shadow.jsonl
 
 ### 2.4 下單關閉下的啟動檢查
 
+正式機的 8090、8092 已被其他 uvicorn 服務占用，預設用 8093（`OFF_PORT` 可改）。
+
 建 `/home/ubuntu/.env.trading.rust`：複製 Java 的 env（沿用原 key 就不改 OKX 三個值）。Java 照常運行。`off` 不下單；沿用原 key 時，這一步靠的是程式的開關，不是 key 的權限。
 
 ```bash
-bash scripts/rust/run.sh start off      # port 8090；不下單、不訂閱、不寫 DB、不送訊息
-curl -s http://127.0.0.1:8090/api/actuator/health
+bash scripts/rust/run.sh start off      # port 8093；不下單、不訂閱、不寫 DB、不送訊息
+curl -s http://127.0.0.1:8093/api/actuator/health
 ```
 
-用同一把 `TRADING_INTERNAL_API_KEY` 對 8084（Java）和 8090（Rust）各取一次，內容應一致（時間欄位除外）：
+正式機沒有設 `TRADING_INTERNAL_API_KEY`，兩份內部報告在 Java 和 Rust 都回 401。改用 `/api/mcp` 的唯讀工具比對：同一個呼叫對 8084（Java）和 8093（Rust）各送一次，內容應一致（時間欄位除外）。需要授權的工具帶 `Authorization: Bearer <MCP key>`。
 
 ```bash
-curl -s -H "X-Internal-Api-Key: $KEY" http://127.0.0.1:8090/api/trading/internal/reports/current
-curl -s -H "X-Internal-Api-Key: $KEY" http://127.0.0.1:8090/api/trading/internal/reports/analysis
+for port in 8084 8093; do
+  curl -s -H "Authorization: Bearer $TRADING_MCP_KEY" -H 'Content-Type: application/json' \
+    -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"getOpenSpotPositions","arguments":{}}}' \
+    "http://127.0.0.1:$port/api/mcp"; echo
+done
 ```
+
+其他可比的唯讀工具：`getStrategyRuntimeCatalog`、`getExecutionSafetyStatus`。
 
 已知差異：兩個 Donchian MCP 工具回「已停用」；`/api` 以外的 404 內容不同；策略清單的列出順序。看完停掉：
 

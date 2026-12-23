@@ -413,3 +413,12 @@ Notice { kind, severity, dedupe_key, title, body, facts, created_at }
 ## 正式機比對發現的判定差異（2026-12-23，已修）
 
 `getOpenSpotPositions` 的已平倉績效有一筆（TV509）Java 判為 `UNRECONCILED_BASE_QUANTITY_OR_DUST`，Rust 判為已對帳。原因是 Rust 帳本的容許值寫成 1e-8，Java `SpotFillReceiptEvidence.near` 是 1e-12。帳本的回條計算改成照 Java：容許值、base 手續費換算 USDT 時四捨五入到 8 位、分配量檢查、錯誤代碼、接受字串型數字。只有唯讀報表用這段；509 成交入帳原本就照 Java，DRA 出場用的 1e-8 對應 Java 自己的 `DUST_QTY`。
+
+## 切換阻擋缺陷：509 不接受 `SCORE_BUY_V2`（2026-12-23）
+
+- **現象**：正式機唯讀重播，509 的 60 天全部 `unsupported strategy type`，另有 93 條 `only Java has SIGNAL_EVAL`。
+- **原因**：正式機策略 485 的類型是 `SCORE_BUY_V2`（Java 的 `ScoreBuyV2Strategy` 一律委派給 `ScoreBuyStrategy`）。Rust 只接受 `SCORE_BUY`，本機測試資料也只插 `SCORE_BUY`。
+- **影響**：若切換，509 每根日線在讀策略時就失敗，**不買、不出場、不對帳未完成訂單**，也沒有稽核紀錄。DRA 不受影響。
+- **修正**：兩種類型都接受（和 Java 一樣不分大小寫），稽核的 `strategyType` 寫資料庫原值；live 啟動前先檢查策略列。測試的策略列改用 `SCORE_BUY_V2`。
+- **`config_json`**：Java 強制 parity 模式，實盤判斷只受 `tradingViewRequireFullHistory` 與 `tradingViewReplayStartTime` 影響，兩者 Rust 都讀。`bt_strategy.enabled` 兩邊都不看。正式機 485 的實際內容仍未匯出，以重跑 2.3 驗證。
+- **驗證**：本機 130 項測試通過（含資料庫情境）、clippy 與 fmt 乾淨。未在正式機重跑重播，未在 ARM64 重跑。

@@ -85,6 +85,23 @@ rust/target/release/agora-shadow compare /home/ubuntu/shadow.jsonl
 
 日期換成最近約 30–60 天。通過標準：`differences=0`，或每一條差異都講得出原因。可接受的原因只有兩種：那段期間 Java 的設定和現在不同；Java 停機或重啟造成那根 bar 沒寫紀錄。`meets_p4` 在重播時沒有意義。結果檔含真實交易資料，不要帶出伺服器、不要提交。
 
+任何一行 `shadow failed:` 都不算通過。2026-12-23 第一次重播就是 60 天全部 `unsupported strategy type`（正式機 485 是 `SCORE_BUY_V2`，當時只接受 `SCORE_BUY`；已修，需用新版重跑）。
+
+`only Java has BTC_DRA_BLOCKED` 要先唯讀查該 bar 才能放行：同一根 bar 在 `BTC_DRA_BLOCKED` 之後另有 `BTC_DRA_RUNTIME`（Java 當下缺 K 線、之後補跑），屬於停機或中斷造成；其他情形不放行。
+
+```sql
+SELECT id, event_time, event_type, outcome, blocker FROM bt_decision_audit
+WHERE symbol = 'BTCUSDT' AND interval_code = '1h' AND bar_open_time = '<該 bar>' ORDER BY id;
+```
+
+`run.sh start live` 在 509 開啟時會先檢查策略 485（存在、類型、`config_json` 是合法 JSON、`TRADINGVIEW_LOCAL_STRATEGY_ID=485`），不通過就不啟動。`off` 模式不檢查，所以 2.3 的重播是切換前唯一的驗證。
+
+另外確認 Java 的 env 檔沒有用 Spring 的別名覆蓋設定（Rust 只讀手冊列的名稱）。下面只印名稱、不印值；正常應該沒有任何輸出：
+
+```bash
+grep -oE '^[[:space:]]*(export[[:space:]]+)?(TRADING_TRADINGVIEW_|trading\.)[A-Za-z0-9_.-]*' <Java 的 env 檔>
+```
+
 ### 2.4 下單關閉下的啟動檢查
 
 正式機的 8090、8092 已被其他 uvicorn 服務占用，預設用 8093（`OFF_PORT` 可改）。

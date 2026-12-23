@@ -17,6 +17,9 @@ use crate::{contract, Bar, Error};
 const PINE_SOURCE_SHA256: &str = "e144024f8972b2b624bfc05888cdb0fac52feb17c9376f647aa9517ef6de0715";
 const REPLAY_START: &str = "2017-08-17T00:00";
 const SIGNAL_SOURCE: &str = "LOCAL_TRADINGVIEW";
+/// Production strategy 485 is `SCORE_BUY_V2`, which Java's `ScoreBuyV2Strategy` hands to
+/// the same implementation as `SCORE_BUY`. The stored text is what the audit rows carry.
+const STRATEGY_TYPES: [&str; 2] = ["SCORE_BUY", "SCORE_BUY_V2"];
 const NO_BUY_REASON: &str = "LOCAL_TRADINGVIEW_NO_CURRENT_BUY_CANDIDATE";
 
 #[derive(Clone, Debug)]
@@ -243,7 +246,7 @@ async fn load_strategy(pool: &MySqlPool, id: i64) -> Result<StrategyRow, Error> 
     .await?
     .ok_or_else(|| Error::rule(format!("策略不存在: {id}")))?;
     let strategy_type = required(&row, "strategy_type")?;
-    if strategy_type != "SCORE_BUY" {
+    if !STRATEGY_TYPES.contains(&strategy_type.to_uppercase().as_str()) {
         return Err(Error::rule(format!(
             "unsupported strategy type for owner 509: {strategy_type}"
         )));
@@ -629,6 +632,22 @@ impl Trigger<'_> {
             record: self.record(bar, "BUY", context),
         }
     }
+}
+
+/// Fails when the configuration makes every bar fail or be skipped, exits included. Java
+/// only logs that bar by bar; the process refuses to start on it instead.
+pub async fn check_strategy(pool: &MySqlPool, config: &Config) -> Result<(), Error> {
+    if !config.live() {
+        return Ok(());
+    }
+    if config.strategy_id != contract::STRATEGY_ID {
+        return Err(Error::rule(format!(
+            "owner 509 is strategy {}, not {}",
+            contract::STRATEGY_ID,
+            config.strategy_id
+        )));
+    }
+    load_strategy(pool, config.strategy_id).await.map(|_| ())
 }
 
 /// Java catches every failure after the scope filters, logs it and does nothing more;

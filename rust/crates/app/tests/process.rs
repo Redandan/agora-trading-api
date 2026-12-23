@@ -44,6 +44,14 @@ struct Env {
 async fn env(name: &str) -> Env {
     let name = format!("app_{name}");
     let store = fresh_database(&name).await;
+    sqlx::query(
+        "INSERT INTO bt_strategy (id, name, strategy_type, config_json, enabled, \
+         ai_generated, kline_source, created_at, updated_at) VALUES (485, 'score', \
+         'SCORE_BUY_V2', '{}', b'1', b'0', 'binance', NOW(6), NOW(6))",
+    )
+    .execute(store.pool())
+    .await
+    .unwrap();
     let fake = FakeOkx::start().await;
     let open = 1_766_448_000_000i64;
     let bar = format!(
@@ -255,6 +263,18 @@ async fn a_wrong_switch_or_a_missing_setting_stops_the_start() {
 async fn a_live_process_stores_the_bar_and_keeps_a_second_one_out() {
     let env = env("live").await;
     let live = [("TRADING_EXECUTION", Some("live"))];
+    let set_type = |stored: &'static str| {
+        let sql = format!("UPDATE bt_strategy SET strategy_type = '{stored}' WHERE id = 485");
+        let pool = env.store.pool();
+        async move { sqlx::query(&sql).execute(pool).await.unwrap() }
+    };
+    set_type("DONCHIAN").await;
+    let refused = env.spawn(&live).refusal().await;
+    assert!(
+        refused.contains("owner 509 strategy check failed"),
+        "{refused}"
+    );
+    set_type("SCORE_BUY_V2").await;
     let service = env.spawn(&live);
     let url = service.url().await;
     service

@@ -21,7 +21,7 @@ pub use agora_core::jmath::JavaExp;
 pub use agora_trade::{Broker, Store};
 pub use audit::AuditRecord;
 pub use config::{Config, ExecutionMode};
-pub use decide::{decide, BarDecision, Decision, LiveInput, SignalAudit};
+pub use decide::{check_strategy, decide, BarDecision, Decision, LiveInput, SignalAudit};
 pub use live::{Lane, Report};
 pub use messages::{Alert, Level};
 

@@ -117,6 +117,15 @@ impl Env {
     async fn new(name: &str) -> Env {
         let name = format!("app_{name}");
         let store = fresh_database(&name).await;
+        // Live execution does not start without owner 509's strategy.
+        sqlx::query(
+            "INSERT INTO bt_strategy (id, name, strategy_type, config_json, enabled, \
+             ai_generated, kline_source, created_at, updated_at) VALUES (485, 'score', \
+             'SCORE_BUY_V2', '{}', b'1', b'0', 'binance', NOW(6), NOW(6))",
+        )
+        .execute(store.pool())
+        .await
+        .unwrap();
         let server = std::env::var("AGORA_TEST_MYSQL").unwrap();
         let fake = FakeOkx::start().await;
         let binance = FakeStream::start(false).await;
@@ -216,9 +225,7 @@ impl Env {
             anchor.format("%Y-%m-%dT%H:%M:%S")
         );
         self.sql(&format!(
-            "INSERT INTO bt_strategy (id, name, strategy_type, config_json, enabled, \
-             ai_generated, kline_source, created_at, updated_at) VALUES (485, 'score', \
-             'SCORE_BUY', '{config}', b'1', b'0', 'binance', NOW(6), NOW(6))"
+            "UPDATE bt_strategy SET config_json = '{config}' WHERE id = 485"
         ))
         .await;
         for day in 0..70 {

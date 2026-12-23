@@ -406,6 +406,11 @@ pub async fn start(settings: Settings, alerts: Alerts) -> Result<Live, String> {
         .read_timeout(Duration::from_secs(10))
         .build()
         .map_err(|error| error.to_string())?;
+    // Before anything is taken over: a strategy row the lane cannot run stops the start,
+    // not the daily close.
+    agora_lane_509::check_strategy(store.pool(), &settings.tv)
+        .await
+        .map_err(|error| format!("owner 509 strategy check failed: {error}"))?;
     let lock = Arc::new(ExecutionLock::acquire(options).await?);
 
     let mut queues = HashMap::new();

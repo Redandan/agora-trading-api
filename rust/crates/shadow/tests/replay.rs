@@ -153,7 +153,7 @@ async fn daily_signal_rows_are_replayed_and_a_change_is_reported() {
     let anchor = at(2026, 1, 1, 0).unwrap();
     sqlx::query(&format!(
         "INSERT INTO bt_strategy (id, name, strategy_type, config_json, enabled, ai_generated, \
-         kline_source, created_at, updated_at) VALUES (485, 'score', 'SCORE_BUY', \
+         kline_source, created_at, updated_at) VALUES (485, 'score', 'SCORE_BUY_V2', \
          '{{\"tradingViewReplayStartTime\":\"{}\"}}', b'1', b'0', 'binance', NOW(6), NOW(6))",
         anchor.format("%Y-%m-%dT%H:%M:%S")
     ))

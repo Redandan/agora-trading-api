@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 
 use agora_adapters::okx::Holding;
 use agora_core::dec::Dec;
-use agora_lane_509::{decide, Bar, Config, ExecutionMode, Lane, Level, Report, Store};
+use agora_lane_509::{
+    check_strategy, decide, Bar, Config, ExecutionMode, Lane, Level, Report, Store,
+};
 use agora_trade::testkit::{fresh_database, FakeOkx, Fault};
 use agora_trade::{Broker, BrokerError, InstrumentRules, Lookup, OkxBroker, Snapshot, TradeResult};
 use chrono::{NaiveDateTime, TimeDelta, Timelike, Utc};
@@ -180,7 +182,7 @@ impl Fixture {
             .sql(&format!(
                 "INSERT INTO bt_strategy (id, name, strategy_type, config_json, enabled, \
                  ai_generated, kline_source, created_at, updated_at) VALUES (485, 'score', \
-                 'SCORE_BUY', '{config}', b'1', b'0', 'binance', NOW(6), NOW(6))"
+                 'SCORE_BUY_V2', '{config}', b'1', b'0', 'binance', NOW(6), NOW(6))"
             ))
             .await;
         for day in 0..HISTORY {
@@ -1326,4 +1328,53 @@ async fn a_failing_sidecar_changes_nothing_and_the_flag_is_off_by_default() {
     assert!(f.marker(1).await.starts_with(&format!("{PREFIX}OPEN:")));
     assert_eq!(f.posts(), 1);
     f.assert_single_posts();
+}
+
+#[tokio::test]
+#[ignore = "needs AGORA_TEST_MYSQL"]
+async fn the_strategy_types_java_runs_are_accepted_and_anything_else_is_refused() {
+    let f = Fixture::new("types").await;
+    let pool = f.store.pool();
+    let bar = f.bar(0, Shape::Buy).await;
+    for stored in ["SCORE_BUY_V2", "SCORE_BUY", "score_buy_v2"] {
+        f.sql(&format!(
+            "UPDATE bt_strategy SET strategy_type = '{stored}' WHERE id = 485"
+        ))
+        .await;
+        check_strategy(pool, &f.config()).await.unwrap();
+        let decision = decide(pool, &f.config(), &bar).await.unwrap();
+        assert!(!decision.audits.is_empty());
+        for audit in &decision.audits {
+            assert_eq!(audit.record.context["strategyType"], stored);
+        }
+    }
+
+    let refused = |config: Config| async move {
+        check_strategy(pool, &config)
+            .await
+            .expect_err("refused")
+            .to_string()
+    };
+    f.sql("UPDATE bt_strategy SET strategy_type = 'DONCHIAN' WHERE id = 485")
+        .await;
+    assert!(refused(f.config()).await.contains("DONCHIAN"));
+    // A lane that does not run needs no strategy.
+    let off = Config {
+        enabled: false,
+        ..f.config()
+    };
+    check_strategy(pool, &off).await.unwrap();
+    let elsewhere = Config {
+        strategy_id: 1,
+        ..f.config()
+    };
+    assert!(refused(elsewhere).await.contains("485"));
+    f.sql(
+        "UPDATE bt_strategy SET strategy_type = 'SCORE_BUY_V2', config_json = '[' \
+         WHERE id = 485",
+    )
+    .await;
+    refused(f.config()).await;
+    f.sql("DELETE FROM bt_strategy WHERE id = 485").await;
+    refused(f.config()).await;
 }

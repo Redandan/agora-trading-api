@@ -14,7 +14,7 @@
 | 沒在 ARM64 實機跑過 | 只在 QEMU 模擬器驗過編譯、不需資料庫的測試與 `Math.exp`。第 2.1 節在實機上再驗 |
 | 真實 OKX 從沒打過 | 回應欄位、錯誤碼、逾時、WebSocket 斷線只用假服務測過。第一筆真實訂單就是第一次實證 |
 | 下單流程沒有實盤樣本 | 509 一天最多一次，DRA 更少。問題可能幾週後才出現 |
-| 回退要重建 key | 撤銷 Java key 的交易權限後，回退前要先恢復或換新 key |
+| **沿用 Java 的 OKX key** | 2026-12-23 使用者決定的預設做法。OKX 那一側沒有任何東西能擋住 Java：切換後它若被啟動，可能和 Rust 重複下單。Java 不取 Rust 的交易鎖，Rust 也只在啟動時檢查 Java 是否在跑。兩者同時寫同一個資料庫從沒測過。第 3 節的步驟 3 是替代的防護，撤銷 key 的做法見第 1 節 |
 
 金額上限照現有設定（509 單次 80、曝險 250 USDT；DRA 30 USDT），但 bug 造成的重複下單或漏賣不一定受這些上限保護。
 
@@ -28,13 +28,20 @@
 | 授權把分支推上 GitHub（伺服器才拿得到程式） | 開始前 |
 | 在伺服器安裝 Rust 1.94.1（rustup，會下載）與 `gcc`；同意伺服器下載 crates | 2.1 前 |
 | 建唯讀 DB 帳號：只給 `SELECT ON agora_market.*` | 2.3 前 |
-| 建新的 OKX key，先只開**讀取** | 2.4 前 |
-| 給新 key 開**交易**權限（不開提幣），IP 白名單只放伺服器 | 3 的步驟 4 |
-| 撤銷 Java 那把 key 的交易權限（介面不能只改權限就刪除該 key） | 3 的步驟 3 |
-| 把 key、密碼填進 `/home/ubuntu/.env.trading.rust`（`chmod 600`） | 2.4 前 |
+| 確認原 key 沒有提幣權限，IP 白名單只放伺服器 | 開始前 |
+| 把密碼與 OKX key 填進 `/home/ubuntu/.env.trading.rust`（`chmod 600`） | 2.4 前 |
 | 決定 Rust 要不要送 Telegram | 2.4 前 |
 
 金鑰不要貼進對話、不要寫進 repo。
+
+### 可選：改用新 key 並撤銷 Java 的
+
+多一層保護：Java 即使被啟動也下不了單。代價是回退前要恢復或換新 key。要用這個做法：
+
+- 2.4 前建新 key，先只開**讀取**，填進 `.env.trading.rust`。
+- 第 3 節步驟 4：**使用者**撤銷 Java 那把 key 的交易權限（介面不能只改權限就刪除該 key），再給新 key 開**交易**權限（不開提幣，IP 白名單只放伺服器）。
+- 步驟 6 改用 `JAVA_KEY_REVOKED=yes`。
+- 回退時反過來做：先撤銷 Rust key 的交易權限，再恢復或重建 Java 的。
 
 ## 2. 切換前檢查（不影響 Java）
 
@@ -80,7 +87,7 @@ rust/target/release/agora-shadow compare /home/ubuntu/shadow.jsonl
 
 ### 2.4 下單關閉下的啟動檢查
 
-建 `/home/ubuntu/.env.trading.rust`：複製 Java 的 env，OKX 換成**新的唯讀** key。Java 照常運行。
+建 `/home/ubuntu/.env.trading.rust`：複製 Java 的 env（沿用原 key 就不改 OKX 三個值）。Java 照常運行。`off` 不下單；沿用原 key 時，這一步靠的是程式的開關，不是 key 的權限。
 
 ```bash
 bash scripts/rust/run.sh start off      # port 8090；不下單、不訂閱、不寫 DB、不送訊息
@@ -113,14 +120,30 @@ bash scripts/rust/run.sh stop off
    sleep 60; pgrep -af 'java.*agora-trading-api' || echo "Java 已停"
    ```
    不要用 `kill -9`。Windows 端也不要再執行 `deploy_ssh.ps1`。
-3. **使用者**撤銷 Java 那把 key 的交易權限。
-4. **使用者**給 Rust 的 key 開交易權限。`.env.trading.rust` 裡需要 `TRADING_RUNTIME_EVIDENCE_ENABLED=true`（DRA 實盤必要）；要 Telegram 就加 `TRADING_NOTIFY_CHANNEL=TELEGRAM`。掛單建議推播在正式機目前是關閉的，維持 `TRADING_BTC_ORDER_ADVICE_NOTIFICATIONS_ENABLED=false`。
-5. 再跑一次 2.2（Java 已停，確認停機過程沒留下半途狀態）。
-6. 使用者確認後開啟下單：
+3. 降低 Java 之後被啟動的機會。先唯讀找出其他啟動方式，有找到就停用或先回報：
+   ```bash
+   systemctl list-units --all --type=service,timer | grep -i trading
+   sudo grep -rIl 'agora-trading-api' /etc/systemd/system /etc/cron* /etc/rc.local 2>/dev/null
+   crontab -l | grep -i trading; sudo crontab -l | grep -i trading
+   ```
+   再把 Java 的 env 檔和 jar 移開。舊版 `deploy.sh` 沒有 `.rust-active` 檢查時，缺 env 檔一樣會停住；手動 `java -jar` 也找不到原路徑的 jar。檔名保留，`run.sh` 才認得出 Java 程序。
+   ```bash
+   mv /home/ubuntu/.env.trading.secrets /home/ubuntu/.env.trading.secrets.disabled
+   mkdir -p /home/ubuntu/java-rollback
+   mv /home/ubuntu/agora-trading-api/target/agora-trading-api-1.0-SNAPSHOT.jar /home/ubuntu/java-rollback/
+   ```
+   這些只擋誤觸。有人把檔案移回去或重新編譯後，Java 仍能用同一把 key 下單。
+4. OKX 端不用做任何事。`.env.trading.rust` 裡需要 `TRADING_RUNTIME_EVIDENCE_ENABLED=true`（DRA 實盤必要）；要 Telegram 就加 `TRADING_NOTIFY_CHANNEL=TELEGRAM`。掛單建議推播在正式機目前是關閉的，維持 `TRADING_BTC_ORDER_ADVICE_NOTIFICATIONS_ENABLED=false`。
+5. 再跑一次 2.2（Java 已停，確認停機過程沒留下半途狀態），env 檔改用 Rust 的：
    ```bash
    cd /home/ubuntu/agora-trading-api-rust
-   JAVA_KEY_REVOKED=yes bash scripts/rust/run.sh start live      # port 8084
+   ENV_FILE=/home/ubuntu/.env.trading.rust bash scripts/rust/cutover_check.sh
    ```
+6. 使用者確認後開啟下單：
+   ```bash
+   REUSE_JAVA_OKX_KEY=yes bash scripts/rust/run.sh start live      # port 8084
+   ```
+   這個變數只能寫在指令上，寫進 env 檔無效。`run.sh` 會比對兩個 env 檔的 OKX key：相同時要求這個變數和 `.rust-active`，並拒絕 `JAVA_KEY_REVOKED=yes`。
 7. nginx 指到 8084（Java 原本可能在 8085）：
    ```bash
    cd /home/ubuntu/agora-trading-api && TRADING_PORT=8084 bash scripts/install_nginx_path.sh
@@ -137,14 +160,21 @@ bash scripts/rust/run.sh stop off
 
 注意：Rust 用 `nohup` 啟動，和現在的 Java 一樣，**主機重開機不會自動起來**。
 
+沿用原 key 時，前幾天每天對 OKX 成交的同時，也跑一次 `bash scripts/rust/run.sh status`，`java trading pids` 必須是空的。Java 若出現過，立刻停掉它，再依第 4 節的觸發條件判斷。
+
 ## 4. 回退
 
 觸發條件（任一）：重複下單、成交沒有入帳、DRA 狀態還原失敗、行情停止超過兩根 bar、任何解釋不了的下單行為。
 
-1. `bash scripts/rust/run.sh stop live`。
-2. **使用者**撤銷 Rust key 的交易權限。
-3. 跑 2.2。有未完成訂單時，先到 OKX 用 client order id 查清楚並處理完，**不可**直接啟 Java。
-4. **使用者**恢復 Java key 的交易權限；若之前刪掉了，建新的填進 `.env.trading.secrets`。
+1. `bash scripts/rust/run.sh stop live`，再用 `run.sh status` 確認已停。**沒確認停掉前不可啟 Java**，兩邊用的是同一把 key。停不掉時，**使用者**在 OKX 停用這把 key，兩邊都會無法下單。
+2. 跑 2.2（`ENV_FILE=/home/ubuntu/.env.trading.rust`）。有未完成訂單時，先到 OKX 用 client order id 查清楚並處理完，**不可**直接啟 Java。
+3. 把 Java 的 env 檔和 jar 移回：
+   ```bash
+   mv /home/ubuntu/.env.trading.secrets.disabled /home/ubuntu/.env.trading.secrets
+   mkdir -p /home/ubuntu/agora-trading-api/target
+   mv /home/ubuntu/java-rollback/agora-trading-api-1.0-SNAPSHOT.jar /home/ubuntu/agora-trading-api/target/
+   ```
+4. 若步驟 1 停用過 key，或用的是可選的撤銷做法：**使用者**先讓 Java 的 key 能交易。
 5. 啟 Java 並切回：
    ```bash
    cd /home/ubuntu/agora-trading-api && rm .rust-active && bash deploy.sh

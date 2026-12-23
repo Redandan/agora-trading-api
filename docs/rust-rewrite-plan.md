@@ -197,7 +197,7 @@ P4 影子模式必須在 aarch64 上建置與執行；切換前的比對也以 a
 
 ### 防止兩邊同時下單
 
-1. **API key 隔離（主要防線）**：Rust 用新的 OKX key。影子階段是唯讀權限。切換時撤銷 Java 那把 key 的交易權限，誤啟動的 Java 就下不了單。
+1. **API key 隔離（主要防線）**：Rust 用新的 OKX key。影子階段是唯讀權限。切換時撤銷 Java 那把 key 的交易權限，誤啟動的 Java 就下不了單。（2026-12-23 使用者改為預設沿用原金鑰，這項保護改為可選，見切換手冊。）
 2. **不重疊**：先停所有 Java 實例（8084 與 8085），確認程序不存在，再啟 Rust。
 3. **阻止舊部署**：切換的 commit 讓 `deploy.sh` 不再啟動 Java。
 4. Rust 自身啟動時取 MySQL advisory lock，避免兩個 Rust 實例。這不能擋 Java，所以不是主要防線。
@@ -219,7 +219,7 @@ P4 影子模式必須在 aarch64 上建置與執行；切換前的比對也以 a
 
 ### 回退
 
-1. 停 Rust，撤銷 Rust key 的交易權限。
+1. 停 Rust，撤銷 Rust key 的交易權限。（2026-12-23 使用者改為預設沿用原金鑰，這項保護改為可選，見切換手冊。）
 2. 檢查上面的未完成清單。有未完成訂單時先在 OKX 查清楚，不可直接啟 Java。
 3. 恢復 Java key 交易權限，部署切換前的 commit。
 
@@ -264,7 +264,7 @@ P4 影子模式必須在 aarch64 上建置與執行；切換前的比對也以 a
 - `off`：和原本一樣，唯讀，不訂閱行情、不寫資料庫、不建立下單 client。
 - `live`：取得 MySQL `GET_LOCK` 後訂閱行情、寫 `md_kline`、依 509→DRA 順序跑下單流程、每小時補缺口、DRA 每 10 分鐘對帳。缺資料庫、OKX 三項憑證、`TRADING_OKX_ENABLED=true` 或 `MARKET_WS_AUTO_SUBSCRIBE_ENABLED=true` 就不啟動。
 - 新增環境變數：`TRADING_EXECUTION`、`TRADING_OKX_WS_URL`、`TRADING_OKX_PUBLIC_BASE_URL`。其餘沿用 Java 的名稱。
-- 那把鎖只擋第二個 Rust 程序，擋不住 Java（Java 不取鎖）。切換仍要靠撤銷 Java 的交易 key。
+- 那把鎖只擋第二個 Rust 程序，擋不住 Java（Java 不取鎖）。切換仍要靠撤銷 Java 的交易 key。（2026-12-23 使用者改為預設沿用原金鑰，這項保護改為可選，見切換手冊。）
 - 缺口補齊和 Java 一樣只在 `META_CONTROL_HOURLY_ORCHESTRATOR_ENABLED=true` 時執行；範例設定是 `false`，切換前要核對正式值。
 - DRA 訂單不明時每 10 分鐘告警一次直到解決（通知開啟時）。Java 這條線沒有 Telegram 通知。
 

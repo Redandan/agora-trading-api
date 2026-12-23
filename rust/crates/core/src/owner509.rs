@@ -2,6 +2,7 @@
 //! entry rules of `ScoreBuyStrategy` in TradingView parity mode.
 
 use crate::indicators;
+use crate::jmath::JavaExp;
 use crate::time::{NaiveDateTime, TimeDelta};
 use std::collections::VecDeque;
 
@@ -81,7 +82,7 @@ fn java_min(a: f64, b: f64) -> f64 {
 
 /// Computes indicators and replays the network from the first bar. The result depends on
 /// the whole history, so `bars` must start at the replay anchor.
-pub fn series(bars: &[Bar]) -> Series {
+pub fn series(bars: &[Bar], java: JavaExp) -> Series {
     let closes: Vec<f64> = bars.iter().map(|bar| bar.close).collect();
     let volumes: Vec<f64> = bars.iter().map(|bar| bar.volume).collect();
     let rsi = indicators::rsi(&closes, 14);
@@ -158,8 +159,8 @@ pub fn series(bars: &[Bar]) -> Series {
                     sum += input * weight;
                 }
                 nn_input_sum[i] = sum;
-                // Java's own exp, bit for bit.
-                nn_output[i] = 1.0 / (1.0 + crate::jmath::exp(-sum));
+                // The replaced JVM's own exp, bit for bit.
+                nn_output[i] = 1.0 / (1.0 + java.exp(-sum));
             }
         }
 

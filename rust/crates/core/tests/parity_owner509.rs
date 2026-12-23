@@ -1,10 +1,10 @@
 mod fixtures;
 
+use agora_core::jmath::JavaExp;
 use agora_core::owner509::{intents, series, Bar};
 use agora_core::time::parse;
 
-#[test]
-fn indicators_network_and_intents_match_java_bit_for_bit() {
+fn replay(java: JavaExp, series_fixture: &str) {
     let input = fixtures::read("owner509/bars.csv");
     let bars: Vec<Bar> = fixtures::rows(&input)
         .map(|row| Bar {
@@ -15,7 +15,7 @@ fn indicators_network_and_intents_match_java_bit_for_bit() {
             volume: row[5].parse().unwrap(),
         })
         .collect();
-    let computed = series(&bars);
+    let computed = series(&bars, java);
     let columns = [
         ("rsi", &computed.rsi),
         ("bollMid", &computed.boll_middle),
@@ -30,7 +30,7 @@ fn indicators_network_and_intents_match_java_bit_for_bit() {
         ("nnBias", &computed.nn_bias),
     ];
 
-    let expected = fixtures::read("owner509/series.csv");
+    let expected = fixtures::read(series_fixture);
     let mut compared = 0;
     for (i, row) in fixtures::rows(&expected).enumerate() {
         for (column, (name, values)) in columns.iter().enumerate() {
@@ -58,4 +58,14 @@ fn indicators_network_and_intents_match_java_bit_for_bit() {
     }
     assert_eq!(compared, bars.len());
     assert_eq!(compared, 3415);
+}
+
+#[test]
+fn matches_the_production_platform_bit_for_bit() {
+    replay(JavaExp::PRODUCTION, "owner509/series-aarch64.csv");
+}
+
+#[test]
+fn matches_an_x86_64_jvm_bit_for_bit() {
+    replay(JavaExp::X86_64, "owner509/series.csv");
 }

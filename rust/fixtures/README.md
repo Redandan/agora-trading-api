@@ -10,17 +10,25 @@ mvn test "-Dtest=ParityFixtureExporterTest" "-Dparity.out=$PWD/rust/fixtures"
 
 輸出是確定性的；Java 邏輯沒改時 `git diff` 應為空。沒有 `-Dparity.out` 時這些案例會略過。
 
+正式機是 aarch64，它的 `Math.exp` 與 x86_64 不同。`*-aarch64` 檔案用下面的指令產生（在 x86_64 上關掉 `exp` intrinsic，走與 aarch64 相同的 fdlibm）：
+
+```powershell
+mvn test "-Dtest=ParityFixtureExporterTest" "-Dparity.out=$PWD/rust/fixtures" "-DargLine=-XX:+UnlockDiagnosticVMOptions -XX:DisableIntrinsic=_dexp"
+```
+
 ## 內容
 
 | 路徑 | 內容 | 比對方式 |
 |---|---|---|
 | `owner509/bars.csv` | 2017-08-17 起 3415 根日線 | 輸入 |
 | `owner509/series.csv` | 每根的訊號、intent、指標與 NN | `f64` 以 IEEE-754 十六進位位元表示，必須完全相同 |
+| `owner509/series-aarch64.csv` | 同上，正式機平台 | 同上 |
 | `dra/bars.csv` | 2160 根 bootstrap + 6000 根小時線 | 輸入 |
 | `dra/steps.jsonl` | 第 2160 根起每根的狀態 SHA-256；有事件及每 168 根附 canonical JSON、signal、events | 字串逐位元組相同 |
 | `dra-capacity/` | 窄幅波動情境，走到虛擬容量上限 | 同上 |
 | `execution/cases.jsonl` | 淨數量、進場價、淨報酬、最低賣價、`clOrdId`、下單金額 | `BigDecimal.toString()` 字串相同（含 scale 與指數表示） |
-| `math/exp.txt` | `Math.exp` 的輸入與結果（x86_64 JVM） | 逐位元；`PARITY_EXP_FILE` 可換成更大的樣本檔 |
+| `math/exp.txt`、`math/exp-aarch64.txt` | 兩種平台 `Math.exp` 的輸入與結果 | 逐位元；`PARITY_EXP_FILE`、`PARITY_EXP_AARCH64_FILE` 可換成更大的樣本檔 |
+| `math/ExpProbe.java` | 檢查某台機器的 JVM 是否符合記錄值 | `java ExpProbe.java exp-aarch64.txt`，兩個 mismatch 都應為 0 |
 
 `barIndex` 從 0 起算。`bars[0..2158]` 走 `warmup` + bootstrap replayer，第 2159 根前 seed 一次，之後每根走 `step`，順序同 `BtcDraRuntimeLaneService#bootstrap`。
 

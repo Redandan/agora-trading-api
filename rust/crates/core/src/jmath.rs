@@ -1,11 +1,17 @@
-//! `java.lang.Math.exp` as HotSpot computes it on x86_64.
+//! `java.lang.Math.exp` as HotSpot computes it, which depends on the JVM's CPU.
 //!
-//! Java's `Math.exp` is not correctly rounded and differs from `libm` and the Windows and
-//! glibc libraries in the last bit for a small share of inputs. Owner 509 replays an
-//! online-learning network over years of bars, so those bits must match.
+//! Java's `Math.exp` is not correctly rounded and differs between platforms in the last bit
+//! for a small share of inputs. Owner 509 replays an online-learning network over years of
+//! bars, so those bits must be the ones of the JVM being replaced. The choice is explicit
+//! and independent of the CPU the Rust code is built for.
 //!
-//! Ported from Intel's LIBM implementation, `libm/x86_64/e_exp.S` of Android bionic
-//! (tag android-8.0.0_r30). Its license:
+//! * aarch64 (the production server): there is no exp intrinsic, so HotSpot calls its copy
+//!   of fdlibm, built without floating point contraction. `libm::exp` is the same
+//!   algorithm.
+//! * x86_64: ported from Intel's LIBM implementation, `libm/x86_64/e_exp.S` of Android bionic
+//!   (tag android-8.0.0_r30).
+//!
+//! License of the ported routine:
 //!
 //! Copyright (c) 2014, Intel Corporation. All rights reserved.
 //!
@@ -101,7 +107,25 @@ const TABLE: [(u64, u64); 64] = [
 
 const SHIFTER: f64 = f64::from_bits(0x4338000000000000);
 
-pub fn exp(x: f64) -> f64 {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JavaExp {
+    Aarch64,
+    X86_64,
+}
+
+impl JavaExp {
+    /// The platform the production Java service runs on.
+    pub const PRODUCTION: Self = Self::Aarch64;
+
+    pub fn exp(self, x: f64) -> f64 {
+        match self {
+            Self::Aarch64 => libm::exp(x),
+            Self::X86_64 => exp_x86_64(x),
+        }
+    }
+}
+
+fn exp_x86_64(x: f64) -> f64 {
     let inverse_step = f64::from_bits(0x40571547652b82fe); // 64 / ln 2
     let step_high = f64::from_bits(0x3f862e42fefa0000); // ln 2 / 64
     let step_low = f64::from_bits(0x3d1cf79abc9e3b3a);

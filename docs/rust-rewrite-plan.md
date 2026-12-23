@@ -20,7 +20,7 @@
 | HTTP client／WS | `reqwest`（rustls）、`tokio-tungstenite` | POST 下單明確關閉任何重送 |
 | 資料庫 | `sqlx`（MySQL），手寫 SQL | 要精確控制 `INSERT IGNORE`、`FOR UPDATE`、CAS、hint |
 | 金額 | `core::dec`（`num-bigint` 上的薄層） | 任意精度；`decimal(30,12)` 相乘超過 `rust_decimal` 的位數。只實作用到的 Java `BigDecimal` 行為（scale、RoundingMode、`toString`／`toPlainString`） |
-| 指標與 NN | `f64`，照 Java 的運算順序 | Java `Math.exp` 與 `libm` 在最後一個位元有差，`core::jmath` 移植 HotSpot x86_64 所用的 Intel 實作 |
+| 指標與 NN | `f64`，照 Java 的運算順序 | Java `Math.exp` 依 CPU 架構而不同，`core::jmath::JavaExp` 明確選擇要重現的平台；正式機是 aarch64（見 P1 狀態） |
 | JSON | `serde`，DRA state 用專用序列化器 | 逐位元組重現 Jackson 輸出 |
 | 日誌 | `tracing` | 格式重新定義，同步改 log 檢查腳本 |
 | TLS 根憑證 | `webpki-roots` 或系統憑證庫 | 取代 Java TLS preflight；切換前在伺服器實測連線 |
@@ -58,11 +58,27 @@ rust/
 
 ### P1 狀態（2026-12-23）
 
-`rust/crates/core` 完成，合成資料的 Java fixtures 全部零差異：509 指標／NN／intent 3415 根逐位元、兩條 DRA 狀態鏈各 6001 步（含每步重啟還原）、下單前算式、`Math.exp` 6000 筆（另一次性比對 200 萬筆）。
+`rust/crates/core` 完成，合成資料的 Java fixtures 全部零差異：509 指標／NN／intent 3415 根逐位元、兩條 DRA 狀態鏈各 6001 步（含每步重啟還原）、下單前算式、兩種平台的 `Math.exp` 各 6000 筆（另各一次性比對 200 萬筆）。
 
 **P1 完成條件尚未全部達成**：A–E 都還沒用正式資料驗過（匯出方式見 `rust/fixtures/README.md`）。另外：
 
-- `core::jmath` 只對應 x86_64 的 JVM。正式機若不是 x86_64，Java 的 `exp` 結果可能不同，需先確認架構。
+
+#### 正式機是 aarch64 的影響（2026-12-23）
+
+正式機是 Ubuntu 24.04 aarch64，JVM 為 `java-21-openjdk-arm64`（唯讀查得，非本工作查詢）。開發機與原本的合成基準是 x86_64。
+
+- **只有 509 受影響。** 正式路徑唯一用到的平台相依函式是 `TradingViewScoreBuyModel` 的 `Math.exp`。指標是一般 `f64` 四則與 `sqrt`，Java 各平台結果相同；DRA 與下單算式用 `BigDecimal`。重新匯出後 `dra/`、`dra-capacity/`、`execution/` 一個位元都沒變。
+- **差多少。** 合成日線 3415 根中，NN 欄位有 2464 根不同，`nnOutput` 最多差 4 ulp，訊號與 intent 相同。只有 NN 輸出剛好落在 0.8 門檻的數個 ulp 內，AI 買點才會不同。
+- **依據。** JDK 21u 原始碼：aarch64 沒有 `exp` stub，直譯器呼叫 `SharedRuntime::dexp`（fdlibm，以 `-ffp-contract=off` 編譯）；C1／C2 預期相同，但沒有讀到原始碼確認。
+- **做法（已完成）。** `JavaExp::PRODUCTION` 是 aarch64（`libm::exp`）。在 x86_64 JVM 加 `-XX:DisableIntrinsic=_dexp` 即走同一套 fdlibm（200 萬筆與 `StrictMath` 零差異，`libm::exp` 與它也零差異），據此產生 `*-aarch64` 基準。x86_64 版本保留作對照。
+- **尚未證明。** 以上是在 x86_64 上模擬。還沒在任何 ARM64 上執行過 Java 或 Rust。
+
+要拿到實證，需使用者同意下列其中一項：
+
+1. 在正式機跑 `rust/fixtures/math/ExpProbe.java`（複製兩個檔案到暫存目錄，啟動一個短暫的 JVM，只讀檔與輸出；會占用正式機一點 CPU 與記憶體）。最直接，驗的是實際那顆 JVM。
+2. 在開發機以 ARM64 模擬（下載 arm64 映像與 OpenJDK）跑探測與 Rust 測試。不碰正式機，但 JVM 版本未必相同。
+
+P4 影子模式必須在 aarch64 上建置與執行；切換前的比對也以 aarch64 為準。
 - TV509 的 `clOrdId` 在 Java 是私有方法，沒有 fixtures，只照格式移植。
 - Java service 裡的純判斷（交易所狀態對應、自有數量、進位修正、賣出損益、風險模式）已抽到 `core::lifecycle` 與 `core::risk`。多數在 Java 是私有方法，沒有 fixtures，只以移植的測試值與讀碼比對，P5 的故障注入要再覆蓋一次。
 - 延後：下單流程寫入的 marker 與資料列操作 → P5；帳戶風險觀察、帳本證據判定、績效統計、DRA 合約描述 → P2。OCO 收養的 marker 寫入依第 7 節不移植，僅保留判讀。

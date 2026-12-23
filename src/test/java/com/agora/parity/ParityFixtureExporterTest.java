@@ -90,7 +90,7 @@ class ParityFixtureExporterTest {
         }
         assertEquals(3, counts.size(), "every intent type must occur at least once: " + counts);
         write("owner509/bars.csv", csv(bars));
-        write("owner509/series.csv", rows.toString());
+        write("owner509/series" + expPlatformSuffix() + ".csv", rows.toString());
     }
 
     @Test
@@ -175,7 +175,21 @@ class ParityFixtureExporterTest {
         return counts;
     }
 
-    /** {@code Math.exp} inputs and results as raw bits; Rust ports the same Intel routine. */
+    /**
+     * {@code Math.exp} is platform specific: an Intel routine on x86_64, fdlibm on aarch64
+     * (same as {@code StrictMath}). Files that depend on it are named after the one in use.
+     * On x86_64, {@code -XX:DisableIntrinsic=_dexp} selects the aarch64 behaviour.
+     */
+    private static String expPlatformSuffix() {
+        Random random = new Random(1);
+        for (int i = 0; i < 100_000; i++) {
+            double x = (random.nextDouble() - 0.5) * 20;
+            if (Double.doubleToLongBits(Math.exp(x)) != Double.doubleToLongBits(StrictMath.exp(x))) return "";
+        }
+        return "-aarch64";
+    }
+
+    /** {@code Math.exp} inputs and results as raw bits. */
     @Test
     void expVectors() throws IOException {
         Random random = new Random(509);
@@ -192,7 +206,7 @@ class ParityFixtureExporterTest {
             out.append(String.format("%016x %016x%n", Double.doubleToLongBits(x),
                     Double.doubleToLongBits(Math.exp(x))).replace("\r", ""));
         }
-        write("math/exp.txt", out.toString());
+        write("math/exp" + expPlatformSuffix() + ".txt", out.toString());
     }
 
     @Test

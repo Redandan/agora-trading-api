@@ -5,9 +5,8 @@ use agora_core::dra::*;
 use agora_core::time::{parse, TimeDelta};
 use serde_json::Value;
 
-fn bars(name: &str) -> Vec<Bar> {
-    let text = fixtures::read(name);
-    fixtures::rows(&text)
+fn parse_bars(text: &str) -> Vec<Bar> {
+    fixtures::rows(text)
         .map(|row| {
             let open_time = parse(row[0]).unwrap();
             Bar {
@@ -25,8 +24,14 @@ fn bars(name: &str) -> Vec<Bar> {
 
 /// Replays the lane bootstrap and then every bar, comparing each persisted state.
 fn replay(directory: &str) {
-    let mut bars = bars(&format!("{directory}/bars.csv"));
-    let steps = fixtures::read(&format!("{directory}/steps.jsonl"));
+    // `PARITY_DRA_DIR` points at another export (real klines) kept outside the repo.
+    let outside = std::env::var("PARITY_DRA_DIR").ok();
+    let read = |name: &str| match &outside {
+        Some(dir) => std::fs::read_to_string(std::path::Path::new(dir).join(name)).unwrap(),
+        None => fixtures::read(&format!("{directory}/{name}")),
+    };
+    let mut bars = parse_bars(&read("bars.csv"));
+    let steps = read("steps.jsonl");
     let last = BOOTSTRAP_HISTORY_HOURS - 1;
     let mut state = initial_state();
     let mut entry = EntryState::default();
@@ -81,7 +86,9 @@ fn replay(directory: &str) {
         compared += 1;
     }
     assert_eq!(compared, steps.lines().count());
-    assert_eq!(compared, 6001);
+    if outside.is_none() {
+        assert_eq!(compared, 6001);
+    }
 }
 
 #[test]

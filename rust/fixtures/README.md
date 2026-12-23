@@ -51,6 +51,8 @@ $env:PARITY_OWNER509_DIR = "D:/parity-real/owner509"; cargo test --release --tes
 
 ## 加入正式資料
 
+整段流程有腳本：`scripts/rust/export_prod.sh`（使用者執行，唯讀匯出到 repo 之外）和 `scripts/rust/compare_real.sh`（本機比對）。以下是它們用到的查詢與指令。
+
 以下查詢只有 `SELECT`。匯出檔含真實交易資料，**放在 repo 之外**，不要提交。查詢需由使用者執行或另行授權。
 
 日線與小時線（`mysql --batch --skip-column-names`，輸出為 tab 分隔）：

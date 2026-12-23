@@ -65,7 +65,9 @@ fn replay(java: JavaExp, series_fixture: &str) {
         compared += 1;
     }
     assert_eq!(compared, bars.len());
-    assert_eq!(compared, 3415);
+    if std::env::var_os("PARITY_OWNER509_DIR").is_none() {
+        assert_eq!(compared, 3415);
+    }
 }
 
 #[test]

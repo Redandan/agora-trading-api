@@ -22,3 +22,6 @@ sha2 = "0.10"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "mysql"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net"] }
 tracing = "0.1"
+
+[dev-dependencies]
+agora-trade = { path = ".", features = ["testkit"] }

@@ -97,6 +97,7 @@ version = "0.1.0"
 dependencies = [
  "agora-adapters",
  "agora-core",
+ "agora-trade",
  "axum",
  "base64 0.22.1",
  "chrono",

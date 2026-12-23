@@ -1,6 +1,6 @@
 # Rust 改寫：遷移計畫
 
-狀態：**草案，待使用者確認**。未開始實作。現況盤點見 [rust-rewrite-inventory.md](rust-rewrite-inventory.md)。
+狀態：使用者於 2026-12-23 回覆「照建議」，第 7 節依建議辦理；P0 已完成（見 [rust/fixtures/README.md](../rust/fixtures/README.md)）。正式切換仍需另外同意。現況盤點見 [rust-rewrite-inventory.md](rust-rewrite-inventory.md)。
 
 ## 1. 原則
 
@@ -113,7 +113,14 @@ rust/
 
 回退成立的前提：Rust 寫下的每一列 Java 都讀得懂。P5 要有「Rust 寫、Java 讀」的反向測試（含 DRA 狀態雜湊）。
 
-## 7. 需要你決定
+## 7. 決定事項
+
+2026-12-23 使用者回覆「照建議」，下表建議欄即為決定。例外：
+
+- 第 8 項：P0–P3 完成後再問一次。
+- 第 9 項：demo key 由使用者自己建立，P5 開始前提供步驟。
+- 第 12 項：**尚未回答**。repo 文件沒有列出任何客戶端，改寫期間使用的 Claude Code 工作階段沒有掛載本服務的 MCP。在得到答案前，MCP 協定與回傳編碼一律比照 Java。
+- 第 2 項決定不搬 Donchian，兩個相關 MCP 工具的處理方式（回覆已停用或移除）在 P2 決定；預設保留工具名並回覆已停用。
 
 | # | 問題 | 建議 |
 |---|---|---|

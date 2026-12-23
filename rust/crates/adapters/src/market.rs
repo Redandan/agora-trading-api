@@ -161,6 +161,67 @@ impl Subscription {
     }
 }
 
+/// The REST candles of `KlineGapDetector`: one GET of the latest 300 bars, keeping the
+/// confirmed ones that open within `[start, end]`. A row that cannot be read loses the
+/// whole answer, as the Java exception does.
+pub async fn okx_candles(
+    client: &reqwest::Client,
+    base_url: &str,
+    endpoint: &str,
+    symbol: &str,
+    interval: &str,
+    start: NaiveDateTime,
+    end: NaiveDateTime,
+) -> Result<Vec<ClosedBar>, String> {
+    let code = interval.to_ascii_lowercase();
+    let bar = if code.ends_with('h') || code.ends_with('d') {
+        code.to_ascii_uppercase()
+    } else {
+        code
+    };
+    let url = format!(
+        "{}/api/v5/market/{endpoint}?instId={}&bar={bar}&limit=300",
+        base_url.trim_end_matches('/'),
+        instrument_id(symbol),
+    );
+    let response = client.get(url).send().await.map_err(|e| e.to_string())?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("HTTP {}", status.as_u16()));
+    }
+    let body = response.text().await.map_err(|e| e.to_string())?;
+    let root: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+    if as_text(&root["code"]) != "0" {
+        return Err(as_text(&root["msg"]));
+    }
+    let minutes = interval_minutes(interval).ok_or("unsupported interval")?;
+    let mut bars = Vec::new();
+    for row in root["data"].as_array().map_or(&[][..], Vec::as_slice) {
+        if row.as_array().map_or(0, Vec::len) < 9 || as_text(&row[8]) != "1" {
+            continue;
+        }
+        let Some(open_time) = utc_millis(&row[0]).filter(|t| (start..=end).contains(t)) else {
+            continue;
+        };
+        let number = |index: usize| amount(&row[index]).ok_or("candle value is not a number");
+        bars.push(ClosedBar {
+            symbol: symbol.to_string(),
+            interval: interval.to_string(),
+            source: "okx",
+            open_time,
+            close_time: open_time
+                .checked_add_signed(TimeDelta::minutes(minutes))
+                .ok_or("candle time out of range")?,
+            open: number(1)?,
+            high: number(2)?,
+            low: number(3)?,
+            close: number(4)?,
+            volume: number(5)?,
+        });
+    }
+    Ok(bars)
+}
+
 /// One connection until it drops. `Ok` means the receiver went away.
 async fn session(
     subscription: &Subscription,

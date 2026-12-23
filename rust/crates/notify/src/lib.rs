@@ -28,10 +28,17 @@ pub enum Kind {
     StrategyError,
     DraStateRestoreFailed,
     DraOrderUnresolved,
+    StreamStopped,
+    GapBackfill,
+    /// Owner 509 order messages, `Info` level in Java.
+    TradeFill,
+    /// Owner 509 order messages, `CRITICAL` level in Java.
+    TradeAlert,
+    ExecutionLockLost,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 8] = [
+    pub const ALL: [Kind; 13] = [
         Kind::Advice,
         Kind::Startup,
         Kind::DailySummary,
@@ -40,6 +47,11 @@ impl Kind {
         Kind::StrategyError,
         Kind::DraStateRestoreFailed,
         Kind::DraOrderUnresolved,
+        Kind::StreamStopped,
+        Kind::GapBackfill,
+        Kind::TradeFill,
+        Kind::TradeAlert,
+        Kind::ExecutionLockLost,
     ];
 
     pub fn name(self) -> &'static str {
@@ -52,6 +64,11 @@ impl Kind {
             Kind::StrategyError => "STRATEGY_ERROR",
             Kind::DraStateRestoreFailed => "DRA_STATE_RESTORE_FAILED",
             Kind::DraOrderUnresolved => "DRA_ORDER_UNRESOLVED",
+            Kind::StreamStopped => "STREAM_STOPPED",
+            Kind::GapBackfill => "GAP_BACKFILL",
+            Kind::TradeFill => "TRADE_FILL",
+            Kind::TradeAlert => "TRADE_ALERT",
+            Kind::ExecutionLockLost => "EXECUTION_LOCK_LOST",
         }
     }
 
@@ -61,9 +78,16 @@ impl Kind {
 
     pub fn severity(self) -> Severity {
         match self {
-            Kind::Advice | Kind::Startup | Kind::DailySummary => Severity::Info,
-            Kind::MarketStale | Kind::HistoryIncomplete | Kind::StrategyError => Severity::Warning,
-            Kind::DraStateRestoreFailed | Kind::DraOrderUnresolved => Severity::Critical,
+            Kind::Advice | Kind::Startup | Kind::DailySummary | Kind::TradeFill => Severity::Info,
+            Kind::MarketStale
+            | Kind::HistoryIncomplete
+            | Kind::StrategyError
+            | Kind::StreamStopped
+            | Kind::GapBackfill => Severity::Warning,
+            Kind::DraStateRestoreFailed
+            | Kind::DraOrderUnresolved
+            | Kind::TradeAlert
+            | Kind::ExecutionLockLost => Severity::Critical,
         }
     }
 
@@ -74,9 +98,14 @@ impl Kind {
             Kind::HistoryIncomplete | Kind::StrategyError => Duration::hours(4),
             // The key already names the day or the revision.
             Kind::Advice | Kind::DailySummary => Duration::days(7),
-            Kind::Startup | Kind::DraStateRestoreFailed | Kind::DraOrderUnresolved => {
-                Duration::zero()
-            }
+            Kind::Startup
+            | Kind::DraStateRestoreFailed
+            | Kind::DraOrderUnresolved
+            | Kind::StreamStopped
+            | Kind::GapBackfill
+            | Kind::TradeFill
+            | Kind::TradeAlert
+            | Kind::ExecutionLockLost => Duration::zero(),
         }
     }
 }

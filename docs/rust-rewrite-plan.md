@@ -165,6 +165,45 @@ P4 影子模式必須在 aarch64 上建置與執行；切換前的比對也以 a
 - advice 監控只更新本機狀態檔，Telegram 通知沒有移植（P3）。Rust 與 Java 不可共用狀態檔（兩邊的檔案鎖互不相擋）。
 - 尚未驗證：正式資料、真實 OKX 私有 API、ARM64、資料庫斷線時的各端點行為。
 
+### P4 結果（2026-12-23）
+
+`rust/crates/shadow`（執行檔 `agora-shadow`）：唯讀連線、不建立下單 client。
+
+- `watch <檔>`：讀 Java 已寫入 `md_kline` 的收盤 K 線，算出 Rust 會寫的決策列並附加到本機檔；同時自己訂閱行情，串流值與表內不同就記下。
+- `replay <檔> <起> <迄>`：重播一段歷史（UTC，例如 `2027-01-01T00:00:00`）。
+- `compare <檔>`：和 Java 的 `bt_decision_audit`（DRA 另比狀態雜湊）比對，列出差異、最長無差異連續天數、是否涵蓋 DRA 狀態跨日更新。
+
+環境變數和 Java 相同（資料庫帳號與 OKX key 用唯讀的）。DRA 的決策以「該根 K 線之前」的狀態重算，所以 Java 寫過之後仍可比對。JSON 內的數字按浮點值比對（MySQL 的 JSON 欄位會把 `91700.00000000` 存成 `91700.0`）。
+
+**完成條件未達成：14 天連續運行沒有做**，需要 aarch64 的執行位置與正式資料。本機測試只用 Rust 自己寫的列當「Java 側」，驗的是重播與比對流程，不是兩邊一致。
+
+### P5 結果（2026-12-23）
+
+- `rust/crates/trade`：唯一能下單的 crate。只有 `TRADING_EXECUTION=live` 會建立下單 client；POST 不重送、不跟隨重導。
+- `rust/crates/lane-509`、`lane-dra`：決策與寫入分開，下單流程、attempt、持倉標記、佐證列照 Java 移植。
+- 故障注入（假 OKX＋本機 MySQL）：回應遺失（下單前、下單後）、502、拒單、部分成交、手續費延遲、查無、送單中重啟、兩個實例同時跑、接手半途狀態，買賣兩邊。任何情境下同一 client order id 最多送出一次。
+- 反向測試（Rust 寫、Java 讀）：Java 的引擎還原 Rust 寫下的全部 94 個 DRA 狀態，canonical JSON 與 SHA-256 相同；Java 服務讀四組 Rust 寫的訂單／持倉資料庫產生報告，差異只有兩個停用的 Donchian 工具、404 頁面，以及策略清單的列出順序（Java 每次啟動順序不同）。
+
+主程式接線（`TRADING_EXECUTION=off|live`，預設 `off`）：
+
+- `off`：和原本一樣，唯讀，不訂閱行情、不寫資料庫、不建立下單 client。
+- `live`：取得 MySQL `GET_LOCK` 後訂閱行情、寫 `md_kline`、依 509→DRA 順序跑下單流程、每小時補缺口、DRA 每 10 分鐘對帳。缺資料庫、OKX 三項憑證、`TRADING_OKX_ENABLED=true` 或 `MARKET_WS_AUTO_SUBSCRIBE_ENABLED=true` 就不啟動。
+- 新增環境變數：`TRADING_EXECUTION`、`TRADING_OKX_WS_URL`、`TRADING_OKX_PUBLIC_BASE_URL`。其餘沿用 Java 的名稱。
+- 那把鎖只擋第二個 Rust 程序，擋不住 Java（Java 不取鎖）。切換仍要靠撤銷 Java 的交易 key。
+- 缺口補齊和 Java 一樣只在 `META_CONTROL_HOURLY_ORCHESTRATOR_ENABLED=true` 時執行；範例設定是 `false`，切換前要核對正式值。
+- DRA 訂單不明時每 10 分鐘告警一次直到解決（通知開啟時）。Java 這條線沒有 Telegram 通知。
+
+沒驗證：真實交易所 WebSocket／REST、Linux `SIGTERM` 收尾、重連次數用盡後的告警、Java 與 Rust 寫入時間欄位的時區是否一致。
+
+照 Java 保留、但切換前值得決定要不要改的行為：
+
+1. 沒送到 OKX 或被拒絕的訂單會永遠保持預留／`SUBMISSION_UNKNOWN`。509 因此停止所有買賣；DRA 的買單擋住之後的買入、賣單擋住出場，直到有人手動改資料。
+2. DRA 送單失敗時 Java 用舊的實體覆寫整列持倉；若維護工作恰好在兩次寫入之間套用成交，持倉會退回未成交而 attempt 顯示已成交（讀程式得知，沒有測試能強制這個交錯）。
+3. 509 的對帳只在收到新的日線時執行。
+4. 掛在 `live` 狀態的訂單不會被取消。
+
+沒驗證：真實 OKX（含真的 15 秒逾時）、正式資料、aarch64、兩個獨立作業系統程序（測試用同一程序內的兩個實例模擬）。
+
 ## 7. 決定事項
 
 2026-12-23 使用者回覆「照建議」，下表建議欄即為決定。例外：

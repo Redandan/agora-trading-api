@@ -126,10 +126,8 @@ pub trait Broker: Send + Sync {
         symbol: &str,
     ) -> impl Future<Output = Result<InstrumentRules, BrokerError>> + Send;
 
-    fn taker_fee_rate(
-        &self,
-        symbol: &str,
-    ) -> impl Future<Output = Result<Dec, BrokerError>> + Send;
+    fn taker_fee_rate(&self, symbol: &str)
+        -> impl Future<Output = Result<Dec, BrokerError>> + Send;
 
     /// Trading account balances, read now.
     fn spot_holdings(&self) -> impl Future<Output = Result<Vec<Holding>, BrokerError>> + Send;
@@ -156,7 +154,9 @@ fn client_order_id_ok(id: &str) -> Result<(), BrokerError> {
     if (1..=32).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric()) {
         Ok(())
     } else {
-        Err(error("OKX client order id must be 1-32 alphanumeric characters"))
+        Err(error(
+            "OKX client order id must be 1-32 alphanumeric characters",
+        ))
     }
 }
 
@@ -341,7 +341,8 @@ impl OkxBroker {
         let mut mac = Hmac::<Sha256>::new_from_slice(self.config.secret_key.as_bytes())
             .map_err(|_| error("OKX signing failed"))?;
         mac.update(format!("{timestamp}{method}{path}{body}").as_bytes());
-        let signature = base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes());
+        let signature =
+            base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes());
         let url = format!("{}{path}", self.config.base_url);
         let request = if method == "POST" {
             self.http.post(url).body(body.to_string())
@@ -395,7 +396,8 @@ impl OkxBroker {
             if as_text(&order["state"]) != "filled" {
                 continue;
             }
-            let decimal = |node: &Value| number(node).ok_or_else(|| error("OKX fill is not a number"));
+            let decimal =
+                |node: &Value| number(node).ok_or_else(|| error("OKX fill is not a number"));
             let avg_price = decimal(&order["avgPx"])?;
             let gross = decimal(&order["accFillSz"])?;
             let mut fee = order_fee(&order)?;
@@ -413,7 +415,11 @@ impl OkxBroker {
                 None => (None, String::new()),
             };
             let fee_usdt = fee_in_usdt(base, Some(&avg_price), fee_amount.as_ref(), &currency);
-            let currency = if fee_usdt.is_some() { currency } else { String::new() };
+            let currency = if fee_usdt.is_some() {
+                currency
+            } else {
+                String::new()
+            };
             let qty = net_quantity(buy, base, &gross, fee_amount.as_ref(), &currency)?;
             return Ok(TradeResult {
                 order_id: order_id.to_string(),
@@ -475,7 +481,8 @@ impl Broker for OkxBroker {
              \"ordType\":\"market\",\"tgtCcy\":\"quote_ccy\",\"sz\":\"{size}\"{client}}}"
         );
         let ack = self.place(&body).await?;
-        self.poll_fill(&inst_id, &as_text(&ack["ordId"]), true).await
+        self.poll_fill(&inst_id, &as_text(&ack["ordId"]), true)
+            .await
     }
 
     async fn market_sell(
@@ -492,7 +499,8 @@ impl Broker for OkxBroker {
              \"ordType\":\"market\",\"sz\":\"{size}\"{client}}}"
         );
         let ack = self.place(&body).await?;
-        self.poll_fill(&inst_id, &as_text(&ack["ordId"]), false).await
+        self.poll_fill(&inst_id, &as_text(&ack["ordId"]), false)
+            .await
     }
 
     async fn ioc_sell(
@@ -542,13 +550,21 @@ impl Broker for OkxBroker {
 
     async fn instrument_rules(&self, symbol: &str) -> Result<InstrumentRules, BrokerError> {
         let inst_id = instrument_id(symbol);
-        let data = self.reads.instruments(&inst_id).await.map_err(|e| error(e.0))?;
+        let data = self
+            .reads
+            .instruments(&inst_id)
+            .await
+            .map_err(|e| error(e.0))?;
         let row = data
             .get(0)
             .ok_or_else(|| error(format!("OKX instrument not found: {inst_id}")))?;
         let returned = as_text(&row["instId"]);
         Ok(InstrumentRules {
-            inst_id: if returned.is_empty() { inst_id } else { returned },
+            inst_id: if returned.is_empty() {
+                inst_id
+            } else {
+                returned
+            },
             min_size: number(&row["minSz"]),
             lot_size: number(&row["lotSz"]),
             tick_size: number(&row["tickSz"]),
@@ -556,7 +572,10 @@ impl Broker for OkxBroker {
     }
 
     async fn taker_fee_rate(&self, symbol: &str) -> Result<Dec, BrokerError> {
-        self.reads.spot_taker_fee(symbol).await.map_err(|e| error(e.0))
+        self.reads
+            .spot_taker_fee(symbol)
+            .await
+            .map_err(|e| error(e.0))
     }
 
     async fn spot_holdings(&self) -> Result<Vec<Holding>, BrokerError> {

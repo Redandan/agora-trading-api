@@ -231,7 +231,8 @@ impl Outbox {
         Ok(self
             .select(
                 "WHERE status IN ('QUEUED', 'RETRYING') AND next_at <= ?1
-                 ORDER BY kind LIKE 'DRA\\_%' ESCAPE '\\' DESC, id LIMIT 1",
+                 ORDER BY kind IN ('DRA_STATE_RESTORE_FAILED', 'DRA_ORDER_UNRESOLVED',
+                                   'TRADE_ALERT', 'EXECUTION_LOCK_LOST') DESC, id LIMIT 1",
                 params![now.timestamp_millis()],
             )?
             .pop())

@@ -134,9 +134,7 @@ fn place(state: &mut FakeState, body: &Value) -> Response {
         status = "canceled";
     }
     if let Some(Fault::Partial(fraction)) = &fault {
-        filled = filled
-            .mul(&Dec::lit(fraction))
-            .set_scale(8, Rounding::Down);
+        filled = filled.mul(&Dec::lit(fraction)).set_scale(8, Rounding::Down);
         status = "canceled";
     }
     if fault == Some(Fault::Unfilled) {
@@ -181,9 +179,7 @@ fn place(state: &mut FakeState, body: &Value) -> Response {
     match fault {
         // A panic closes the connection without any response.
         Some(Fault::LostAfterAccept) => panic!("fake OKX drops the connection on purpose"),
-        Some(Fault::GatewayErrorAfterAccept) => {
-            (StatusCode::BAD_GATEWAY, "lost").into_response()
-        }
+        Some(Fault::GatewayErrorAfterAccept) => (StatusCode::BAD_GATEWAY, "lost").into_response(),
         _ => ok(json!([{"ordId": ord_id, "clOrdId": cl_ord_id, "sCode": "0", "sMsg": ""}])),
     }
 }
@@ -274,7 +270,9 @@ async fn serve(
 }
 
 fn lock(state: &Mutex<FakeState>) -> MutexGuard<'_, FakeState> {
-    state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    state
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 impl FakeOkx {
@@ -301,7 +299,10 @@ impl FakeOkx {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind fake OKX");
-        let url = format!("http://{}", listener.local_addr().expect("fake OKX address"));
+        let url = format!(
+            "http://{}",
+            listener.local_addr().expect("fake OKX address")
+        );
         tokio::spawn(async move { axum::serve(listener, app).await });
         FakeOkx { state, url }
     }
@@ -345,7 +346,10 @@ pub async fn fresh_database(name: &str) -> Store {
     );
     let database = format!("agora_t_{name}");
     assert!(
-        database.len() <= 64 && database.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+        database.len() <= 64
+            && database
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_'),
         "test name must be a short identifier"
     );
     let user = "root";

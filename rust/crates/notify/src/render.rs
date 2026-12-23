@@ -107,3 +107,34 @@ pub fn dra_order_unresolved(client_order_id: &str, detail: &str, at: DateTime<Ut
     ];
     layout(Kind::DraOrderUnresolved, "DRA 訂單結果未確認", &lines, at)
 }
+
+/// `MarketDataTelegramAlertFormatter.wsStopped`, word for word.
+pub fn stream_stopped(provider: &str, symbol: &str, interval: &str, reason: &str) -> String {
+    let display = match provider {
+        "binance" => "Binance",
+        "okx" => "OKX",
+        other => other,
+    };
+    format!(
+        "【資料來源告警】\n🚫 {display} K 線資料流停止\n\
+         標的：{symbol} {interval}；市場：SPOT；來源：{display}\n原因：{reason}\n\
+         影響：該來源 K 線可能暫停更新\n處置：檢查 WS 狀態/重連，不是交易指令\n\
+         標籤：MARKET_DATA / CHECK"
+    )
+}
+
+/// The `KlineGapDetector` message, without the HTML bold tags.
+pub fn gap_backfill(total: usize, series: &[String]) -> String {
+    format!(
+        "🔧 Kline 缺口自動補齊 (⚠️ 缺口偏大)\ntotalFilled={total}\n{}",
+        series.join("\n")
+    )
+}
+
+pub fn execution_lock_lost(detail: &str, at: DateTime<Utc>) -> String {
+    let lines = [
+        format!("狀態：{detail}"),
+        "處置：下單工作已暫停，取回鎖後才會恢復；確認沒有第二個程序".into(),
+    ];
+    layout(Kind::ExecutionLockLost, "失去執行鎖", &lines, at)
+}

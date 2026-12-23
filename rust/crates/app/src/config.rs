@@ -6,6 +6,8 @@ use agora_adapters::okx::OkxConfig;
 use agora_core::dec::{Dec, Rounding};
 use agora_core::risk::{exact_canary_limits, RiskMode};
 
+use crate::live;
+
 #[derive(Clone)]
 pub struct Config {
     pub port: u16,
@@ -37,6 +39,8 @@ pub struct Config {
     pub advice_state_file: String,
     pub cors_origins: Vec<String>,
     pub notify: NotifyConfig,
+    /// `Some` only under `TRADING_EXECUTION=live`.
+    pub live: Option<live::Settings>,
 }
 
 /// Not `Debug`: it holds the bot token.
@@ -93,7 +97,7 @@ impl Config {
         let home = env::var("HOME")
             .or_else(|_| env::var("USERPROFILE"))
             .unwrap_or_else(|_| ".".into());
-        let config = Self {
+        let mut config = Self {
             port: integer("PORT", "8084")?,
             git_commit: var("APP_GIT_COMMIT", "unknown"),
             database_url: var("SPRING_DATASOURCE_URL", ""),
@@ -167,6 +171,7 @@ impl Config {
                 retention_days: integer("TRADING_NOTIFY_RETENTION_DAYS", "365")?,
                 daily_hour: integer("TRADING_NOTIFY_DAILY_HOUR", "9")?,
             },
+            live: None,
         };
         let risk = RiskMode::parse(&config.dra_risk_mode)
             .map_err(|_| "TRADING_BTC_DRA_RISK_MODE must be AGGRESSIVE or CONSERVATIVE")?;
@@ -180,7 +185,130 @@ impl Config {
         {
             return Err("Invalid advice policy".into());
         }
+        config.live = match var("TRADING_EXECUTION", "off").trim() {
+            "off" => None,
+            "live" => Some(config.live_settings()?),
+            _ => return Err("TRADING_EXECUTION must be off or live".into()),
+        };
         Ok(config)
+    }
+
+    /// What only the live lanes read, with the Java names and defaults. Live refuses to
+    /// start when something it cannot trade without is missing.
+    fn live_settings(&self) -> Result<live::Settings, String> {
+        let required = |name: &str| {
+            Some(var(name, ""))
+                .filter(|value| !value.trim().is_empty())
+                .ok_or_else(|| format!("TRADING_EXECUTION=live requires {name}"))
+        };
+        for name in [
+            "SPRING_DATASOURCE_URL",
+            "SPRING_DATASOURCE_USERNAME",
+            "TRADING_OKX_API_KEY",
+            "TRADING_OKX_SECRET_KEY",
+            "TRADING_OKX_PASSPHRASE",
+        ] {
+            required(name)?;
+        }
+        if !self.okx.enabled {
+            return Err("TRADING_EXECUTION=live requires TRADING_OKX_ENABLED=true".into());
+        }
+        // Java trades only on bars its own subscriptions bring in.
+        if !flag("MARKET_WS_AUTO_SUBSCRIBE_ENABLED")? {
+            return Err(
+                "TRADING_EXECUTION=live requires MARKET_WS_AUTO_SUBSCRIBE_ENABLED=true".into(),
+            );
+        }
+        let url = |name: &str, default: &str| {
+            let value = var(name, default).trim().to_string();
+            if value.is_empty() {
+                default.to_string()
+            } else {
+                value
+            }
+        };
+        let evidence = flag("TRADING_RUNTIME_EVIDENCE_ENABLED")?;
+        let credentials = self.okx.has_private_credentials();
+        let tv = agora_lane_509::Config {
+            enabled: self.tv_enabled,
+            strategy_id: self.tv_strategy_id,
+            allowed_symbols: var("TRADINGVIEW_LOCAL_ALLOWED_SYMBOLS", "BTCUSDT"),
+            allowed_intervals: var("TRADINGVIEW_LOCAL_ALLOWED_INTERVALS", "1d"),
+            allowed_sources: var("TRADINGVIEW_LOCAL_ALLOWED_SOURCES", "binance"),
+            history_bars: integer("TRADINGVIEW_LOCAL_HISTORY_BARS", "320")?,
+            catch_up_bars: integer("TRADINGVIEW_LOCAL_CATCH_UP_BARS", "3")?,
+            default_notional_usdt: self.tv_default_notional.clone(),
+            max_notional_usdt: self.tv_max_notional.clone(),
+            execution_mode: match self.tv_execution_mode.as_str() {
+                "BTC_BASE_LIVE" => agora_lane_509::ExecutionMode::BtcBaseLive,
+                "BTC_BASE_PAPER" => agora_lane_509::ExecutionMode::BtcBasePaper,
+                _ => agora_lane_509::ExecutionMode::Off,
+            },
+            btc_base_max_exposure_usdt: self.tv_max_exposure.clone(),
+            live_max_signal_age_minutes: self.tv_max_signal_age_minutes,
+            okx_enabled: self.okx.enabled,
+            okx_has_private_credentials: credentials,
+            runtime_evidence_enabled: evidence,
+            ..agora_lane_509::Config::default()
+        };
+        let dra = agora_lane_dra::Config {
+            mode: match self.dra_mode.as_str() {
+                "LIVE" => agora_lane_dra::Mode::Live,
+                "SHADOW" => agora_lane_dra::Mode::Shadow,
+                _ => agora_lane_dra::Mode::Off,
+            },
+            live_notional_usdt: self.dra_live_notional.clone(),
+            max_live_exposure_usdt: self.dra_max_exposure.clone(),
+            live_max_signal_age_minutes: integer(
+                "TRADING_BTC_DRA_LIVE_MAX_SIGNAL_AGE_MINUTES",
+                "15",
+            )?,
+            risk_mode: RiskMode::parse(&self.dra_risk_mode)
+                .map_err(|_| "TRADING_BTC_DRA_RISK_MODE must be AGGRESSIVE or CONSERVATIVE")?,
+            runtime_evidence_enabled: evidence,
+            okx_enabled: self.okx.enabled,
+            okx_private_credentials: credentials,
+        };
+        if dra.mode != agora_lane_dra::Mode::Off && !evidence {
+            tracing::warn!(
+                "[Execution] TRADING_RUNTIME_EVIDENCE_ENABLED is off: the DRA lane ignores every bar"
+            );
+        }
+        if flag("TRADING_OCO_POLLER_ENABLED")? {
+            tracing::warn!("[Execution] the OCO poller is not part of this build");
+        }
+        let providers: Vec<String> = var("MARKET_WS_AUTO_SUBSCRIBE_PROVIDERS", "")
+            .split(',')
+            .map(|name| name.trim().to_ascii_lowercase())
+            .filter(|name| !name.is_empty())
+            .collect();
+        let donchian = choice(
+            "TRADING_BTC_DONCHIAN_SHADOW_MODE",
+            "OFF",
+            &["OFF", "SHADOW"],
+        )?;
+        Ok(live::Settings {
+            database_url: self.database_url.clone(),
+            database_user: self.database_user.clone(),
+            database_password: self.database_password.clone(),
+            database_connections: self.database_connections,
+            okx: self.okx.clone(),
+            tv,
+            dra,
+            providers,
+            // The Donchian lane is not ported, but its subscription still fills md_kline.
+            donchian_feed: donchian == "SHADOW",
+            gap_detector: flag("META_CONTROL_HOURLY_ORCHESTRATOR_ENABLED")?,
+            binance_ws_url: url(
+                "MARKET_BINANCE_SPOT_WS_BASE_URL",
+                agora_adapters::market::BINANCE_SPOT_WS,
+            ),
+            okx_ws_url: url(
+                "TRADING_OKX_WS_URL",
+                agora_adapters::market::OKX_BUSINESS_WS,
+            ),
+            okx_public_url: url("TRADING_OKX_PUBLIC_BASE_URL", "https://www.okx.com"),
+        })
     }
 
     /// The notional of the next DRA buy under the configured risk mode, at two decimals.
@@ -195,8 +323,8 @@ impl Config {
         self.okx.enabled && self.okx.has_private_credentials()
     }
 
-    /// The `*Armed` flags describe the configuration the Java service would trade under.
-    /// This build contains no order code, whatever they say.
+    /// The `*Armed` flags describe the configuration, as in Java. Orders are only placed
+    /// when `TRADING_EXECUTION=live` as well.
     pub fn tv_execution_armed(&self) -> bool {
         self.tv_enabled && self.tv_execution_mode == "BTC_BASE_LIVE" && self.okx_ready()
     }

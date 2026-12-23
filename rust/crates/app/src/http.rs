@@ -128,6 +128,16 @@ async fn health(app: &App) -> Response {
     )
 }
 
+/// Only under live execution: down while this process does not hold the trading lock.
+fn execution_health(held: bool) -> Response {
+    let (status, state) = if held {
+        (StatusCode::OK, "UP")
+    } else {
+        (StatusCode::SERVICE_UNAVAILABLE, "DOWN")
+    };
+    reply(status, ACTUATOR, json!({"status": state}))
+}
+
 /// Separate from the overall health, so a Telegram outage never fails a deployment check.
 fn notification_health(app: &App) -> Response {
     let up = app.notifier.as_ref().is_some_and(|n| n.healthy());
@@ -166,6 +176,11 @@ async fn route(
                 return reply(StatusCode::OK, ACTUATOR, json!({"status": "UP"}))
             }
             "/actuator/health/notifications" => return notification_health(app),
+            "/actuator/health/execution" => {
+                if let Some(lock) = app.execution.get() {
+                    return execution_health(lock.is_held());
+                }
+            }
             "/actuator/info" => return reply(StatusCode::OK, ACTUATOR, json!({})),
             _ => {}
         }

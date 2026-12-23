@@ -1,16 +1,18 @@
-//! The read-only half of the trading service: reports, advice, notifications and MCP. It
-//! places no order and writes nothing to the database.
+//! The trading service: reports, advice, notifications and MCP on a read-only database
+//! pool. Under `TRADING_EXECUTION=live` it also runs the order lanes (see [`live`]);
+//! otherwise it places no order and writes nothing to the database.
 
 mod advice;
 mod config;
 mod http;
+mod live;
 mod mcp;
 mod notify;
 mod report;
 mod text;
 
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use agora_adapters::db::{self, Db};
 use agora_adapters::okx::Okx;
@@ -25,6 +27,8 @@ pub struct App {
     /// `None` when the outbox cannot be opened.
     pub notifier: Option<agora_notify::Notifier<notify::Sender>>,
     pub started_at: String,
+    /// Set once, when the live lanes have started.
+    pub execution: OnceLock<Arc<live::ExecutionLock>>,
 }
 
 fn build() -> Result<App, String> {
@@ -53,6 +57,7 @@ fn build() -> Result<App, String> {
         db: database,
         okx,
         advice,
+        execution: OnceLock::new(),
         started_at: text::instant(Utc::now()),
         config,
     })
@@ -70,13 +75,47 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(notify::run(app.clone()));
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", app.config.port)).await?;
     tracing::info!("listening on {}", listener.local_addr()?);
+    // Started only once the port is ours, so a failed start leaves nothing trading.
+    let running = match &app.config.live {
+        Some(settings) => {
+            let running = live::start(settings.clone(), notify::alerts(app.clone())).await?;
+            let _ = app.execution.set(running.lock());
+            tracing::warn!("[Execution] LIVE: this process places orders");
+            Some(running)
+        }
+        None => {
+            tracing::info!("[Execution] off: no order, no subscription, no database write");
+            None
+        }
+    };
+    let live = running.is_some();
     axum::serve(
         listener,
         http::router(app).into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(async {
-        let _ = tokio::signal::ctrl_c().await;
-    })
+    .with_graceful_shutdown(stop_signal(live))
     .await?;
+    if let Some(running) = running {
+        running.shutdown().await;
+    }
     Ok(())
+}
+
+/// Ctrl-C, and for a trading process also `SIGTERM`, so that an order in progress is
+/// finished before it exits.
+async fn stop_signal(live: bool) {
+    #[cfg(unix)]
+    if live {
+        use tokio::signal::unix::{signal, SignalKind};
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
+            }
+            return;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = live;
+    let _ = tokio::signal::ctrl_c().await;
 }

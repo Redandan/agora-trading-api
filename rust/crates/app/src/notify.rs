@@ -106,6 +106,16 @@ pub fn status(notifier: Option<&Notifier<Sender>>) -> Result<Value, String> {
     }))
 }
 
+/// The live lanes' way into the outbox. The loop below delivers.
+pub fn alerts(app: Arc<App>) -> crate::live::Alerts {
+    Arc::new(move |notice: Notice| {
+        tracing::warn!("[Notify] {} {}", notice.kind.name(), notice.dedupe_key);
+        if let Some(notifier) = &app.notifier {
+            log_failure("live notice", notifier.submit(&notice));
+        }
+    })
+}
+
 fn log_failure<T>(what: &str, result: Result<T, String>) {
     if let Err(error) = result {
         tracing::warn!("[Notify] {what}: {error}");

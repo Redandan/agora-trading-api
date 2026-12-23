@@ -25,7 +25,7 @@ use agora_core::time::NaiveDateTime;
 use agora_trade::{Broker, Store};
 
 pub use error::LaneError;
-pub use runtime::{plan_closed_bar, Observation, PlannedRecord, RuntimePlan};
+pub use runtime::{plan_closed_bar, replan_closed_bar, Observation, PlannedRecord, RuntimePlan};
 
 /// `trading.btc-dra.mode`
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

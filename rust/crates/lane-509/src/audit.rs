@@ -26,7 +26,7 @@ pub struct AuditRecord {
 }
 
 impl AuditRecord {
-    pub(crate) fn stored_reason(&self) -> Option<String> {
+    pub fn stored_reason(&self) -> Option<String> {
         self.reason.as_ref().map(|reason| {
             if reason.encode_utf16().count() <= 500 {
                 reason.clone()
@@ -36,7 +36,7 @@ impl AuditRecord {
         })
     }
 
-    pub(crate) fn context_json(&self) -> Option<String> {
+    pub fn context_json(&self) -> Option<String> {
         if self.context.is_empty() {
             return None;
         }

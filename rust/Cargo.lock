@@ -92,6 +92,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "agora-shadow"
+version = "0.1.0"
+dependencies = [
+ "agora-adapters",
+ "agora-core",
+ "agora-lane-509",
+ "agora-lane-dra",
+ "agora-trade",
+ "chrono",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "agora-trade"
 version = "0.1.0"
 dependencies = [

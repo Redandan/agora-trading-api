@@ -412,6 +412,11 @@ impl Db {
         Self { pool }
     }
 
+    /// For the lanes' decision functions; every session on it is read-only.
+    pub fn pool(&self) -> &MySqlPool {
+        &self.pool
+    }
+
     pub async fn ping(&self) -> Result<()> {
         sqlx::query("SELECT 1").execute(&self.pool).await?;
         Ok(())

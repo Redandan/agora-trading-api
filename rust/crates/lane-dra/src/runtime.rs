@@ -99,6 +99,28 @@ pub async fn plan_closed_bar(
     event: &Kline,
     now: NaiveDateTime,
 ) -> Result<RuntimePlan, LaneError> {
+    plan_as_of(pool, config, event, now, None).await
+}
+
+/// The same decision for a bar Java may already have recorded: rows for this bar and later
+/// ones are not looked at, so the state is restored as it was before the bar. For shadow
+/// comparison only.
+pub async fn replan_closed_bar(
+    pool: &MySqlPool,
+    config: &Config,
+    event: &Kline,
+    now: NaiveDateTime,
+) -> Result<RuntimePlan, LaneError> {
+    plan_as_of(pool, config, event, now, event.open_time).await
+}
+
+async fn plan_as_of(
+    pool: &MySqlPool,
+    config: &Config,
+    event: &Kline,
+    now: NaiveDateTime,
+    before: Option<NaiveDateTime>,
+) -> Result<RuntimePlan, LaneError> {
     let mut plan = RuntimePlan::default();
     if !config.evaluation_enabled() || !matches_scope(event) {
         return Ok(plan);
@@ -110,7 +132,11 @@ pub async fn plan_closed_bar(
     let Some(open_time) = event.open_time else {
         return Ok(plan);
     };
-    let lane = Lane { pool, config };
+    let lane = Lane {
+        pool,
+        config,
+        before,
+    };
     if lane.audit_exists(open_time, EVENT_TYPE).await? {
         return Ok(plan);
     }
@@ -306,10 +332,15 @@ fn member(root: &Value, name: &str) -> String {
 struct Lane<'a> {
     pool: &'a MySqlPool,
     config: &'a Config,
+    /// Rows for bars from this time on are treated as not written yet.
+    before: Option<NaiveDateTime>,
 }
 
 impl Lane<'_> {
     async fn audit_exists(&self, bar: NaiveDateTime, event_type: &str) -> Result<bool, LaneError> {
+        if self.before.is_some_and(|before| bar >= before) {
+            return Ok(false);
+        }
         Ok(sqlx::query(
             "SELECT 1 FROM bt_decision_audit WHERE symbol = ? AND interval_code = ? \
              AND bar_open_time = ? AND event_type = ? LIMIT 1",
@@ -373,6 +404,8 @@ impl Lane<'_> {
         let query = format!(
             "SELECT {} FROM bt_runtime_decision_evidence \
              WHERE policy_mode = ? AND symbol = ? AND interval_code = ? \
+             AND (? IS NULL OR NOT EXISTS (SELECT 1 FROM bt_decision_audit a \
+             WHERE a.id = bt_runtime_decision_evidence.decision_id AND a.bar_open_time >= ?)) \
              ORDER BY bt_runtime_decision_evidence.id DESC LIMIT 50",
             sql::columns(&["features_snapshot_json", "execution_mode", "final_outcome"])
         );
@@ -380,6 +413,8 @@ impl Lane<'_> {
             .bind(POLICY_MODE)
             .bind(dra::SYMBOL)
             .bind(dra::INTERVAL)
+            .bind(self.before.map(stamp))
+            .bind(self.before.map(stamp))
             .fetch_all(self.pool)
             .await?;
         if rows.is_empty() {

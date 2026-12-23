@@ -50,6 +50,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "agora-lane-509"
+version = "0.1.0"
+dependencies = [
+ "agora-adapters",
+ "agora-core",
+ "agora-trade",
+ "chrono",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "agora-lane-dra"
+version = "0.1.0"
+dependencies = [
+ "agora-adapters",
+ "agora-core",
+ "agora-trade",
+ "chrono",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "agora-notify"
 version = "0.1.0"
 dependencies = [
@@ -57,6 +87,24 @@ dependencies = [
  "reqwest",
  "rusqlite",
  "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "agora-trade"
+version = "0.1.0"
+dependencies = [
+ "agora-adapters",
+ "agora-core",
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "hmac",
+ "reqwest",
+ "serde_json",
+ "sha2",
+ "sqlx",
  "tokio",
  "tracing",
 ]

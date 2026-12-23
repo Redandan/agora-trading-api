@@ -1,0 +1,19 @@
+[package]
+name = "agora-lane-509"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+agora-core = { path = "../core" }
+agora-adapters = { path = "../adapters" }
+agora-trade = { path = "../trade" }
+chrono = { version = "0.4", default-features = false, features = ["alloc", "clock"] }
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "mysql"] }
+tracing = "0.1"
+
+[dev-dependencies]
+agora-trade = { path = "../trade", features = ["testkit"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }

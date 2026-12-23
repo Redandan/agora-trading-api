@@ -1,5 +1,5 @@
-//! `BtcDraRuntimeLaneService`. [`plan_closed_bar`] decides using `SELECT`s only; the live
-//! path then commits the plan in one transaction, like the Java `@Transactional` method.
+//! `BtcDraRuntimeLaneService`. [`plan_closed_bar`] decides using `SELECT`s only. The live
+//! path decides and writes inside one transaction, like the Java `@Transactional` method.
 
 use agora_adapters::db::Kline;
 use agora_core::dec::{Dec, Rounding};
@@ -7,7 +7,8 @@ use agora_core::dra::{self, Bar, Event, EventType, StepResult};
 use agora_core::time::{java_local, parse, NaiveDateTime, TimeDelta};
 use agora_trade::{stamp, Store};
 use serde_json::{json, Value};
-use sqlx::MySqlPool;
+use sqlx::{Connection, MySqlConnection, MySqlPool};
+use tokio::sync::Mutex;
 
 use crate::error::LaneError;
 use crate::sql::{self, cut, number, object, optional_number, render};
@@ -99,7 +100,7 @@ pub async fn plan_closed_bar(
     event: &Kline,
     now: NaiveDateTime,
 ) -> Result<RuntimePlan, LaneError> {
-    plan_as_of(pool, config, event, now, None).await
+    plan_as_of(&mut *pool.acquire().await?, config, event, now, None).await
 }
 
 /// The same decision for a bar Java may already have recorded: rows for this bar and later
@@ -111,11 +112,32 @@ pub async fn replan_closed_bar(
     event: &Kline,
     now: NaiveDateTime,
 ) -> Result<RuntimePlan, LaneError> {
-    plan_as_of(pool, config, event, now, event.open_time).await
+    let db = &mut *pool.acquire().await?;
+    plan_as_of(db, config, event, now, event.open_time).await
+}
+
+/// Plans the bar and inserts the rows in one `REPEATABLE READ` transaction, so every read sees
+/// the same rows. With separate reads, a second writer committing the same bar between two of
+/// them records `AUDIT_STATE_DIVERGENCE`, and that row blocks every later bar.
+pub(crate) async fn evaluate(
+    store: &Store,
+    config: &Config,
+    event: &Kline,
+    now: NaiveDateTime,
+) -> Result<Option<Observation>, LaneError> {
+    let mut connection = store.pool().acquire().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        .execute(&mut *connection)
+        .await?;
+    let mut tx = connection.begin().await?;
+    let plan = plan_as_of(&mut tx, config, event, now, None).await?;
+    let observation = insert(&mut tx, plan, now).await?;
+    tx.commit().await?;
+    Ok(observation)
 }
 
 async fn plan_as_of(
-    pool: &MySqlPool,
+    db: &mut MySqlConnection,
     config: &Config,
     event: &Kline,
     now: NaiveDateTime,
@@ -133,7 +155,7 @@ async fn plan_as_of(
         return Ok(plan);
     };
     let lane = Lane {
-        pool,
+        db: Mutex::new(db),
         config,
         before,
     };
@@ -190,9 +212,9 @@ async fn plan_as_of(
     Ok(plan)
 }
 
-/// Inserts the planned rows in one transaction and returns the observation.
-pub(crate) async fn commit(
-    store: &Store,
+/// Inserts the planned rows and returns the observation.
+async fn insert(
+    db: &mut MySqlConnection,
     plan: RuntimePlan,
     now: NaiveDateTime,
 ) -> Result<Option<Observation>, LaneError> {
@@ -200,7 +222,6 @@ pub(crate) async fn commit(
         return Ok(None);
     }
     let at = stamp(now);
-    let mut tx = store.pool().begin().await?;
     let mut last_evidence = 0;
     for record in &plan.records {
         let decision_id = sqlx::query(
@@ -217,7 +238,7 @@ pub(crate) async fn commit(
         .bind(record.blocker.as_deref())
         .bind(&record.audit_reason)
         .bind(&record.context_json)
-        .execute(&mut *tx)
+        .execute(&mut *db)
         .await?
         .last_insert_id();
         last_evidence = sqlx::query(
@@ -255,11 +276,10 @@ pub(crate) async fn commit(
         .bind(&record.execution_preview_json)
         .bind(&at)
         .bind(&at)
-        .execute(&mut *tx)
+        .execute(&mut *db)
         .await?
         .last_insert_id();
     }
-    tx.commit().await?;
     Ok(plan.observation.map(|mut observation| {
         observation.evidence_id = last_evidence as i64;
         observation
@@ -330,7 +350,8 @@ fn member(root: &Value, name: &str) -> String {
 }
 
 struct Lane<'a> {
-    pool: &'a MySqlPool,
+    /// The one connection every read of a plan goes through.
+    db: Mutex<&'a mut MySqlConnection>,
     config: &'a Config,
     /// Rows for bars from this time on are treated as not written yet.
     before: Option<NaiveDateTime>,
@@ -349,7 +370,7 @@ impl Lane<'_> {
         .bind(dra::INTERVAL)
         .bind(stamp(bar))
         .bind(event_type)
-        .fetch_optional(self.pool)
+        .fetch_optional(&mut **self.db.lock().await)
         .await?
         .is_some())
     }
@@ -378,7 +399,7 @@ impl Lane<'_> {
             .bind(dra::SOURCE)
             .bind(stamp(from))
             .bind(stamp(to))
-            .fetch_all(self.pool)
+            .fetch_all(&mut **self.db.lock().await)
             .await?;
         rows.iter()
             .map(|row| {
@@ -415,7 +436,7 @@ impl Lane<'_> {
             .bind(dra::INTERVAL)
             .bind(self.before.map(stamp))
             .bind(self.before.map(stamp))
-            .fetch_all(self.pool)
+            .fetch_all(&mut **self.db.lock().await)
             .await?;
         if rows.is_empty() {
             return Ok(None);

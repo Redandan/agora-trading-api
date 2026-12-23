@@ -219,10 +219,7 @@ impl<B: Broker> DraLane<B> {
         }
         let _release = Release(&self.evaluating, key);
         let context = &self.context;
-        let plan =
-            runtime::plan_closed_bar(context.store.pool(), &context.config, bar, context.now())
-                .await?;
-        runtime::commit(&context.store, plan, context.now()).await
+        runtime::evaluate(&context.store, &context.config, bar, context.now()).await
     }
 }
 

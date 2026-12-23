@@ -713,6 +713,61 @@ async fn takes_over_a_reserved_sell() {
     assert_eq!(env.posts().len(), 2);
 }
 
+/// Another writer commits the bar while this process is still planning it. The planner must
+/// keep its own view, as the Java transaction does; separate reads would record a divergence
+/// that blocks the lane for good.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs AGORA_TEST_MYSQL"]
+async fn a_bar_committed_by_another_writer_while_planning_does_not_block_the_lane() {
+    let env = Env::new("mid_plan").await;
+    let kline = env.arrive(entry_bar()).await;
+
+    // Holds the planner at its history read, after it has restored the state.
+    let mut holder = env.store.pool().acquire().await.unwrap();
+    sqlx::raw_sql("LOCK TABLES md_kline WRITE")
+        .execute(&mut *holder)
+        .await
+        .unwrap();
+    let other_writer = async {
+        for attempt in 0.. {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM information_schema.processlist WHERE db = DATABASE() \
+                 AND state = 'Waiting for table metadata lock'",
+            )
+            .fetch_one(env.store.pool())
+            .await
+            .unwrap();
+            if waiting > 0 {
+                break;
+            }
+            assert!(attempt < 1000, "the planner never reached the history read");
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        sqlx::query(
+            "INSERT INTO bt_decision_audit (event_time, symbol, interval_code, bar_open_time, \
+             event_type, outcome) VALUES (NOW(), 'BTCUSDT', '1h', ?, 'BTC_DRA_RUNTIME', 'PASS')",
+        )
+        .bind(stamp(entry_bar()))
+        .execute(env.store.pool())
+        .await
+        .unwrap();
+        sqlx::raw_sql("UNLOCK TABLES")
+            .execute(&mut *holder)
+            .await
+            .unwrap();
+    };
+    tokio::join!(env.lane.on_closed_bar(&kline), other_writer);
+
+    let blocked: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM bt_decision_audit WHERE event_type = 'BTC_DRA_BLOCKED'",
+    )
+    .fetch_one(env.store.pool())
+    .await
+    .unwrap();
+    assert_eq!(blocked, 0);
+    assert!(env.bar(1).await.observation.is_some());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs AGORA_TEST_MYSQL"]
 async fn two_processes_buy_and_sell_at_most_once() {

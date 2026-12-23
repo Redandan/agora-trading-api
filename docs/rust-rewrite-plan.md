@@ -62,6 +62,16 @@ rust/
 
 **P1 完成條件尚未全部達成**：A–E 都還沒用正式資料驗過（匯出方式見 `rust/fixtures/README.md`）。另外：
 
+#### 公開日線比對（2026-12-23）
+
+使用者同意下載 Binance 公開 API 的 BTCUSDT 1d（2017-08-17 至 2026-12-22，3415 根，無缺口，632 KB，不入庫）。**這是公開資料，不是正式庫的 `md_kline`；比對在 x86_64 上執行**，aarch64 模式是關掉 `exp` intrinsic 的模擬。
+
+- A：Java 與 Rust 的指標、NN、訊號逐位元相同，x86_64 與 aarch64 模式各一次。
+- B：`docs/tradingview/` 的 42 筆 golden intent 完全相同（不缺不多）。365 天的 NN 匯出有 4 天誤差超過 `1e-6`（最大 `2.39e-5`），日期與大小和 Java 原有的驗證紀錄一致。
+- 兩種平台模式之間：`nnOutput` 最大差 `3.3e-16`，訊號相同。全部資料中最接近 0.8 門檻的 `nnOutput` 距離 `6.2e-4`。
+- 未解釋：到 2026-07-10 為止本比對算出 208 筆 intent（relative 143、potential 65、AI 0），TradingView 報告記的是 203 筆（141／62／0）。完整清單沒有存檔，無法逐筆對照。這是 Java 與 TradingView 之間的差異，Rust 與 Java 相同。
+
+
 
 #### 正式機是 aarch64 的影響（2026-12-23）
 

@@ -88,7 +88,9 @@ class ParityFixtureExporterTest {
             rows.append(String.join("|", intents)).append('\n');
             LiveSignalContext.clear();
         }
-        assertEquals(3, counts.size(), "every intent type must occur at least once: " + counts);
+        if (System.getProperty("parity.klines1d") == null) {
+            assertEquals(3, counts.size(), "every intent type must occur at least once: " + counts);
+        }
         write("owner509/bars.csv", csv(bars));
         write("owner509/series" + expPlatformSuffix() + ".csv", rows.toString());
     }

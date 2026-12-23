@@ -32,6 +32,16 @@ mvn test "-Dtest=ParityFixtureExporterTest" "-Dparity.out=$PWD/rust/fixtures" "-
 
 `barIndex` 從 0 起算。`bars[0..2158]` 走 `warmup` + bootstrap replayer，第 2159 根前 seed 一次，之後每根走 `step`，順序同 `BtcDraRuntimeLaneService#bootstrap`。
 
+## 用自己的日線比對 509
+
+把匯出結果放在 repo 之外的資料夾（`bars.csv`、`series.csv`、`series-aarch64.csv`），再指給 Rust 測試：
+
+```powershell
+$env:PARITY_OWNER509_DIR = "D:/parity-real/owner509"; cargo test --release --test parity_owner509
+```
+
+目前仍要求 3415 根（2017-08-17 至 2026-12-22）。
+
 ## 尚未涵蓋
 
 - **沒有用正式資料比對。** 合成資料只證明演算法一致。

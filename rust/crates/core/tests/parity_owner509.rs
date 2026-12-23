@@ -4,8 +4,16 @@ use agora_core::jmath::JavaExp;
 use agora_core::owner509::{intents, series, Bar};
 use agora_core::time::parse;
 
+/// `PARITY_OWNER509_DIR` points at another export (real klines) kept outside the repo.
+fn read(name: &str) -> String {
+    match std::env::var("PARITY_OWNER509_DIR") {
+        Ok(dir) => std::fs::read_to_string(std::path::Path::new(&dir).join(name)).unwrap(),
+        Err(_) => fixtures::read(&format!("owner509/{name}")),
+    }
+}
+
 fn replay(java: JavaExp, series_fixture: &str) {
-    let input = fixtures::read("owner509/bars.csv");
+    let input = read("bars.csv");
     let bars: Vec<Bar> = fixtures::rows(&input)
         .map(|row| Bar {
             open_time: parse(row[0]).unwrap(),
@@ -30,7 +38,7 @@ fn replay(java: JavaExp, series_fixture: &str) {
         ("nnBias", &computed.nn_bias),
     ];
 
-    let expected = fixtures::read(series_fixture);
+    let expected = read(series_fixture);
     let mut compared = 0;
     for (i, row) in fixtures::rows(&expected).enumerate() {
         for (column, (name, values)) in columns.iter().enumerate() {
@@ -62,10 +70,10 @@ fn replay(java: JavaExp, series_fixture: &str) {
 
 #[test]
 fn matches_the_production_platform_bit_for_bit() {
-    replay(JavaExp::PRODUCTION, "owner509/series-aarch64.csv");
+    replay(JavaExp::PRODUCTION, "series-aarch64.csv");
 }
 
 #[test]
 fn matches_an_x86_64_jvm_bit_for_bit() {
-    replay(JavaExp::X86_64, "owner509/series.csv");
+    replay(JavaExp::X86_64, "series.csv");
 }

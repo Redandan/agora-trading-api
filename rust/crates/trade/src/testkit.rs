@@ -262,10 +262,12 @@ async fn serve(
         }])),
         "/api/v5/account/balance" => ok(json!([{ "details": [
             {"ccy": "USDT", "availBal": text(&state.usdt_available),
-             "cashBal": text(&state.usdt_available), "eqUsd": text(&state.usdt_available)},
+             "cashBal": text(&state.usdt_available), "eqUsd": text(&state.usdt_available),
+             "eq": text(&state.usdt_available), "stgyEq": "0"},
             {"ccy": "BTC", "availBal": text(&state.btc_available),
              "cashBal": text(&state.btc_available),
-             "eqUsd": text(&state.btc_available.mul(&state.price))},
+             "eqUsd": text(&state.btc_available.mul(&state.price)),
+             "eq": text(&state.btc_available), "stgyEq": "0"},
         ]}])),
         _ => (StatusCode::NOT_FOUND, "no such path").into_response(),
     }

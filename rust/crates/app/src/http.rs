@@ -128,9 +128,10 @@ async fn health(app: &App) -> Response {
     )
 }
 
-/// Only under live execution: down while this process does not hold the trading lock.
-fn execution_health(held: bool) -> Response {
-    let (status, state) = if held {
+/// Only under live execution: down while this process does not hold the trading lock or
+/// one of its market streams is out.
+fn execution_health(up: bool) -> Response {
+    let (status, state) = if up {
         (StatusCode::OK, "UP")
     } else {
         (StatusCode::SERVICE_UNAVAILABLE, "DOWN")
@@ -177,8 +178,8 @@ async fn route(
             }
             "/actuator/health/notifications" => return notification_health(app),
             "/actuator/health/execution" => {
-                if let Some(lock) = app.execution.get() {
-                    return execution_health(lock.is_held());
+                if let Some(health) = app.execution.get() {
+                    return execution_health(health.is_up());
                 }
             }
             "/actuator/info" => return reply(StatusCode::OK, ACTUATOR, json!({})),

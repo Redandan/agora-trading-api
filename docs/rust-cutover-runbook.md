@@ -194,7 +194,7 @@ bash scripts/rust/run.sh stop off
 | `agora-trading-rust.service` | `/etc/systemd/system/` | 開機啟動；失敗後 30 秒重啟，15 分鐘內最多 5 次 |
 | `agora-trading-failed.service` | 同上 | 放棄重啟時送 Telegram |
 | `agora-trading-watch.timer`、`.service` | 同上 | 每 5 分鐘跑 `watch.sh` |
-| `watch.sh`、`notify.sh` | `/home/ubuntu/agora-trading-ops/` | 查 `health/execution`，連續 2 次失敗告警，每 6 小時重複，恢復時通知；Telegram 設定讀 `.env.trading.rust` |
+| `watch.sh`、`notify.sh` | `/home/ubuntu/agora-trading-ops/` | 查 `health/execution`（沒拿到交易鎖或行情串流中斷都是 503），連續 2 次失敗告警，每 6 小時重複，恢復時通知；Telegram 設定讀 `.env.trading.rust` |
 
 - 看狀態：`systemctl status agora-trading-rust.service`、`journalctl -u agora-trading-rust.service`；程式 log 在 `run/live-*.log`。
 - 更新版本（需使用者同意，避開 UTC 00:00）：
@@ -208,6 +208,40 @@ bash scripts/rust/run.sh stop off
 - 放棄重啟後，修好原因再 `sudo systemctl reset-failed agora-trading-rust.service && sudo systemctl start agora-trading-rust.service`。
 
 沿用原 key 時，前幾天每天對 OKX 成交的同時，也跑一次 `bash scripts/rust/run.sh status`，`java trading pids` 必須是空的。Java 若出現過，立刻停掉它，再依第 4 節的觸發條件判斷。
+
+### 卡住的訂單（`訂單結果未確認，需人工處理`）
+
+觸發：部位列停在 `BUY_RESERVED`、`SELL_RESERVED`、`BUY_SUBMISSION_UNCONFIRMED`，或 DRA 的嘗試停在 `SUBMITTING`、`SUBMISSION_UNKNOWN`、`PROVIDER_ACCEPTED`。啟動 15 秒後和之後每 10 分鐘檢查一次，同一列每 6 小時提醒一次。那個策略在解除前不會下新單。**不要重送訂單。**
+
+1. 記下告警裡的部位列 id 和 `clOrdId`。
+2. 到 OKX 用 `clOrdId` 查訂單歷史、成交明細（fills）和帳單，並核對 BTC、USDT 餘額。
+   OKX 文件寫明：未成交就撤銷的訂單在訂單歷史裡只保留 2 小時。所以「查不到」**不能**單獨證明沒有成交；要成交明細、帳單和餘額都沒有變動才算。
+3. 有任何成交（含部分成交）：不要用下面的 SQL。只要 OKX 還查得到這張單，下一根 K 線或下一次維護會自己入帳；查不到時保留現狀，帶著成交明細另外處理入帳。
+4. 確定沒有成交時才解除。先停服務，改完再啟動；每條 `UPDATE` 都必須剛好影響預期的列數，否則 `ROLLBACK`。下面的 `<CL>` 換成 `clOrdId`，`<LOT>` 換成部位列 id。
+
+```sql
+-- 509 買單：關掉這筆保留（1 列）
+UPDATE bt_live_signal SET exit_time = UTC_TIMESTAMP(6), exit_reason = 'TV509_BUY_CANCELED_UNFILLED',
+  filter_reason = 'LOCAL_TRADINGVIEW_BTC_BASE:TV509:BUY_REJECTED:CL=<CL>:ORDER=MANUAL'
+ WHERE exit_time IS NULL AND filter_reason LIKE 'LOCAL_TRADINGVIEW_BTC_BASE:TV509:BUY_RESERVED:V=2:CL=<CL>:%';
+
+-- 509 賣單：同一張賣單的所有部位還原成持倉（列數 = 標記裡的 N=）
+UPDATE bt_live_signal SET filter_reason = 'LOCAL_TRADINGVIEW_BTC_BASE:TV509:OPEN:CL=<CL>:ORDER=MANUAL'
+ WHERE exit_time IS NULL AND filter_reason LIKE 'LOCAL_TRADINGVIEW_BTC_BASE:TV509:SELL_RESERVED:V=2:CL=<CL>:%';
+
+-- DRA 買單或賣單：嘗試改成拒絕（1 列）
+UPDATE bt_spot_execution_attempt SET state = 'REJECTED', fee_reconciliation_status = 'NOT_APPLICABLE',
+  reconciled_at = UTC_TIMESTAMP(6), last_reconciliation_error = 'MANUAL_NOT_PLACED',
+  version = version + 1, updated_at = UTC_TIMESTAMP(6)
+ WHERE client_order_id = '<CL>' AND state IN ('SUBMITTING', 'SUBMISSION_UNKNOWN');
+
+-- 只有 DRA 買單才需要再關掉部位列（1 列）；DRA 賣單的部位列維持持倉，不要改
+UPDATE bt_live_signal SET exit_time = UTC_TIMESTAMP(6), exit_reason = 'DRA_BUY_REJECTED',
+  filter_reason = 'LOCAL_TRADINGVIEW_BTC_BASE:DRA_V1:BUY_REJECTED:CL=<CL>'
+ WHERE id = <LOT> AND exit_time IS NULL;
+```
+
+DRA 嘗試停在 `RESERVED` 表示還沒送出，下一根日線會自己過期，不用處理。`PROVIDER_ACCEPTED` 表示交易所收過這張單，不適用上面的 SQL，保留現狀另外處理。
 
 ## 4. 回退
 

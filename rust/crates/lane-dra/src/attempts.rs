@@ -688,6 +688,23 @@ impl Fill {
         })
     }
 
+    /// An order that certainly does not exist: it closes the attempt as rejected. The
+    /// stand-in order id carries the client id because the column is unique.
+    pub fn not_placed(reason: &str, client_order_id: &str, now: NaiveDateTime) -> Fill {
+        Fill {
+            provider_order_id: format!("NOT_PLACED-{reason}-{client_order_id}"),
+            provider_state: "canceled".into(),
+            average_price: None,
+            cumulative_gross: Dec::zero(),
+            net_quantity: Dec::zero(),
+            signed_fee: None,
+            fee_currency: None,
+            fee_usdt: None,
+            receipt_json: None,
+            provider_at: now,
+        }
+    }
+
     /// The result of a filled market buy, with the receipt Jackson makes of it.
     pub fn from_trade(result: &TradeResult, now: NaiveDateTime) -> Fill {
         let receipt = sql::render(&sql::object([

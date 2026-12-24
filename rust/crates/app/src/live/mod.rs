@@ -10,6 +10,7 @@ mod performance;
 mod tests;
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -92,6 +93,8 @@ pub struct Core {
     queues: HashMap<Series, mpsc::UnboundedSender<ClosedBar>>,
     /// Held for reading by work that may place an order.
     working: RwLock<()>,
+    /// Subscriptions that Java would have given up.
+    streams_down: Arc<AtomicUsize>,
     observing: Mutex<()>,
     http: reqwest::Client,
     stop: watch::Sender<bool>,
@@ -102,6 +105,18 @@ pub struct Core {
 
 pub struct Live {
     pub core: Arc<Core>,
+}
+
+/// What `/actuator/health/execution` reads.
+pub struct Health {
+    lock: Arc<ExecutionLock>,
+    streams_down: Arc<AtomicUsize>,
+}
+
+impl Health {
+    pub fn is_up(&self) -> bool {
+        self.lock.is_held() && self.streams_down.load(Ordering::Relaxed) == 0
+    }
 }
 
 /// The existence check the stream services make before inserting.
@@ -245,6 +260,15 @@ impl Core {
     }
 
     async fn maintain(&self) {
+        self.reconcile_receipts().await;
+        // Waits out any bar in progress, so that no order is between reserve and answer.
+        let _quiet = self.working.write().await;
+        if !self.stopping() && self.lock.held().await {
+            alerts::stuck_orders(self).await;
+        }
+    }
+
+    async fn reconcile_receipts(&self) {
         let _working = self.working.read().await;
         if self.stopping() || !self.lock.held().await {
             return;
@@ -255,7 +279,6 @@ impl Core {
             Ok(report) => alerts::maintenance(self, &report),
             Err(error) => alerts::lane_died(self, "dra", &error.to_string()),
         }
-        alerts::orders_not_found(self).await;
     }
 }
 
@@ -282,39 +305,68 @@ async fn work(core: Arc<Core>, mut bars: mpsc::UnboundedReceiver<ClosedBar>) {
     }
 }
 
-/// One subscription. It stops for good, with a notice, where Java stops it.
+/// One subscription. Where Java gives it up, this one reports it, turns the execution
+/// health down and keeps trying.
 async fn feed(core: Arc<Core>, series: Series, subscription: Subscription) {
     let (sender, mut bars) = mpsc::channel(64);
-    let client = tokio::spawn(market::run(subscription, sender));
+    let (outage, mut state) = watch::channel(None);
+    let client = tokio::spawn(market::run(subscription, sender, outage));
     let stopping = stopped(core.stop.subscribe());
     tokio::pin!(stopping);
+    let mut down = false;
     loop {
-        let bar = tokio::select! {
+        tokio::select! {
+            biased;
             () = &mut stopping => {
                 client.abort();
                 return;
             }
-            bar = bars.recv() => bar,
-        };
-        let Some(bar) = bar else { break };
-        core.ingest(series, bar).await;
+            bar = bars.recv() => match bar {
+                Some(bar) => core.ingest(series, bar).await,
+                None => break,
+            },
+            Ok(()) = state.changed() => {
+                let cause = state.borrow_and_update().clone();
+                if cause.is_some() == down {
+                    continue;
+                }
+                down = !down;
+                match cause {
+                    Some(cause) => {
+                        core.streams_down.fetch_add(1, Ordering::Relaxed);
+                        stream_down(&core, series, &cause);
+                    }
+                    None => {
+                        core.streams_down.fetch_sub(1, Ordering::Relaxed);
+                        tracing::warn!("[kline] stream is back {series:?}");
+                    }
+                }
+            }
+        }
     }
-    let cause = match client.await {
-        Ok(Ok(())) => return,
-        Ok(Err(cause)) => cause,
-        Err(error) => error.to_string(),
-    };
-    tracing::error!("[kline] stream stopped {series:?}: {cause}");
+    // Only a panic ends the stream task; nothing will bring these bars again.
+    if let Err(error) = client.await {
+        if !down {
+            core.streams_down.fetch_add(1, Ordering::Relaxed);
+        }
+        stream_down(&core, series, &error.to_string());
+    }
+}
+
+fn stream_down(core: &Core, series: Series, cause: &str) {
+    tracing::error!("[kline] stream is down {series:?}: {cause}");
     // The reasons Java gives.
     let reason = if series.source == "okx" {
         "max reconnect attempts reached"
     } else {
         "connection lost"
     };
+    let text =
+        agora_notify::render::stream_stopped(series.source, series.symbol, series.interval, reason);
     core.alert(
         Kind::StreamStopped,
         format!("stream-stopped:{}:{}", series.source, series.interval),
-        agora_notify::render::stream_stopped(series.source, series.symbol, series.interval, reason),
+        format!("{text}\n系統持續重連中；恢復前 health/execution 回 503"),
     );
 }
 
@@ -429,6 +481,7 @@ pub async fn start(settings: Settings, alerts: Alerts) -> Result<Live, String> {
         alerts,
         queues,
         working: RwLock::new(()),
+        streams_down: Arc::default(),
         observing: Mutex::new(()),
         http,
         stop: watch::Sender::new(false),
@@ -463,8 +516,16 @@ pub async fn start(settings: Settings, alerts: Alerts) -> Result<Live, String> {
 }
 
 impl Live {
+    #[cfg(test)]
     pub fn lock(&self) -> Arc<ExecutionLock> {
         self.core.lock.clone()
+    }
+
+    pub fn health(&self) -> Health {
+        Health {
+            lock: self.core.lock.clone(),
+            streams_down: self.core.streams_down.clone(),
+        }
     }
 
     /// Stops the tasks and waits for work in progress, then gives the lock back.

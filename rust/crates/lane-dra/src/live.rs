@@ -321,6 +321,21 @@ impl<'a, B: Broker> Run<'a, B> {
                     .await?;
                 Ok(buy_disposition(handled))
             }
+            Err(BrokerError(text, Some(reason))) => {
+                let fill = Fill::not_placed(&reason, &attempt.client_order_id, context.now());
+                put(&mut values, "error", json!(cut(&text, 320)));
+                self.apply_buy(
+                    &attempt,
+                    &fill,
+                    &mut values,
+                    false,
+                    "DRA_LIVE_BUY_SUBMISSION_REJECTED",
+                )
+                .await?;
+                self.failure("DRA_BUY_SUBMISSION_REJECTED", &values, &text)
+                    .await;
+                Ok("BUY_SUBMISSION_REJECTED".into())
+            }
             Err(error) => {
                 attempts::mark_submission_unknown(
                     &context.store,
@@ -806,6 +821,22 @@ impl<'a, B: Broker> Run<'a, B> {
             .await
         {
             Ok(snapshot) => snapshot,
+            Err(BrokerError(text, Some(reason))) => {
+                let fill = Fill::not_placed(&reason, &attempt.client_order_id, context.now());
+                put(&mut values, "error", json!(cut(&text, 320)));
+                self.apply_sell(
+                    &attempt,
+                    &fill,
+                    &mut values,
+                    false,
+                    "DRA_LIVE_SELL_SUBMISSION_REJECTED",
+                )
+                .await?;
+                self.failure("DRA_SELL_SUBMISSION_REJECTED", &values, &text)
+                    .await;
+                // Nothing is bought on a bar whose exit failed.
+                return Ok(true);
+            }
             Err(error) => {
                 attempts::mark_submission_unknown(
                     &context.store,
@@ -1314,7 +1345,7 @@ fn buy_disposition(handled: bool) -> String {
 
 fn valid_fill(fill: TradeResult) -> Result<TradeResult, BrokerError> {
     if fill.order_id.trim().is_empty() || !fill.avg_price.is_positive() || !fill.qty.is_positive() {
-        return Err(BrokerError("DRA_OKX_FILL_INCOMPLETE".into()));
+        return Err(BrokerError("DRA_OKX_FILL_INCOMPLETE".into(), None));
     }
     Ok(fill)
 }

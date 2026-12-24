@@ -108,6 +108,26 @@ pub fn dra_order_unresolved(client_order_id: &str, detail: &str, at: DateTime<Ut
     layout(Kind::DraOrderUnresolved, "DRA 訂單結果未確認", &lines, at)
 }
 
+pub fn dra_order_rejected(client_order_id: &str, detail: &str, at: DateTime<Utc>) -> String {
+    let lines = [
+        format!("clOrdId：{client_order_id}"),
+        format!("狀態：{detail}"),
+        "處置：確定沒有成立訂單，保留已解除；查明拒絕原因".into(),
+    ];
+    layout(Kind::DraOrderUnresolved, "DRA 訂單未成立", &lines, at)
+}
+
+pub fn order_stuck(owner: &str, lot: i64, client_order_id: &str, at: DateTime<Utc>) -> String {
+    let lines = [
+        format!("策略：{owner}"),
+        format!("部位列：{lot}"),
+        format!("clOrdId：{client_order_id}"),
+        "影響：此策略暫停新的買進（與出場），直到解除".into(),
+        "處置：先到 OKX 用 clOrdId 查清楚，不要重送；步驟見切換手冊「卡住的訂單」".into(),
+    ];
+    layout(Kind::OrderStuck, "訂單結果未確認，需人工處理", &lines, at)
+}
+
 /// `MarketDataTelegramAlertFormatter.wsStopped`, word for word.
 pub fn stream_stopped(provider: &str, symbol: &str, interval: &str, reason: &str) -> String {
     let display = match provider {

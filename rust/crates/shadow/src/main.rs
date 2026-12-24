@@ -105,17 +105,9 @@ async fn watch(settings: &Settings, path: &str) -> Result<(), String> {
         ),
     ] {
         let sender = sender.clone();
-        tokio::spawn(async move {
-            // The table is the input; the stream is only a cross-check, so keep trying.
-            loop {
-                if let Err(reason) = market::run(subscription.clone(), sender.clone()).await {
-                    tracing::warn!("[shadow] stream stopped, retrying in 10 minutes: {reason}");
-                    tokio::time::sleep(Duration::from_secs(600)).await;
-                } else {
-                    return;
-                }
-            }
-        });
+        // The table is the input; the stream is only a cross-check.
+        let (outage, _) = tokio::sync::watch::channel(None);
+        tokio::spawn(market::run(subscription, sender, outage));
     }
     let mut done = read(path)?;
     // A restart picks up where the file ends; a new file starts with yesterday.

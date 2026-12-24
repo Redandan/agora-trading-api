@@ -7,7 +7,7 @@ use agora_core::dec::Dec;
 use chrono::{DateTime, NaiveDateTime, TimeDelta};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
-use tokio::sync::mpsc::Sender;
+use tokio::sync::{mpsc::Sender, watch};
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::okx::{as_text, instrument_id};
@@ -19,6 +19,8 @@ const BACKOFF: [u64; 5] = [5, 15, 30, 60, 60];
 const OKX_PING: Duration = Duration::from_secs(25);
 /// A connection that stays silent this long is treated as lost.
 const SILENCE_LIMIT: Duration = Duration::from_secs(90);
+/// Without a limit a stalled handshake would leave the stream dead and unnoticed.
+const CONNECT_LIMIT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClosedBar {
@@ -227,9 +229,12 @@ async fn session(
     subscription: &Subscription,
     bars: &Sender<ClosedBar>,
     attempts: &mut usize,
+    outage: &watch::Sender<Option<String>>,
 ) -> Result<(), String> {
-    let (mut socket, _) = tokio_tungstenite::connect_async(&subscription.url)
+    let connect = tokio_tungstenite::connect_async(&subscription.url);
+    let (mut socket, _) = tokio::time::timeout(CONNECT_LIMIT, connect)
         .await
+        .map_err(|_| "connect timed out".to_string())?
         .map_err(|error| error.to_string())?;
     if subscription.provider == Provider::Okx {
         socket
@@ -254,6 +259,13 @@ async fn session(
                 match message {
                     Message::Close(_) => return Err("connection closed".into()),
                     Message::Text(text) if text.as_str() != "pong" => {
+                        // An open socket proves nothing; data or the acknowledgement does.
+                        let acknowledged = subscription.provider == Provider::Binance
+                            || !subscription.parse(&text).is_empty()
+                            || serde_json::from_str::<Value>(&text).is_ok_and(|v| v["event"] == "subscribe");
+                        if acknowledged {
+                            outage.send_if_modified(|reason| reason.take().is_some());
+                        }
                         // OKX is ready only once it acknowledges the subscription.
                         if serde_json::from_str::<Value>(&text).is_ok_and(|v| v["event"] == "subscribe") {
                             *attempts = 0;
@@ -271,31 +283,44 @@ async fn session(
     }
 }
 
-/// Streams closed bars, reconnecting with the Java back-off. Gives up after five failed
-/// attempts in a row and returns the last reason, so the caller can raise it.
-pub async fn run(subscription: Subscription, bars: Sender<ClosedBar>) -> Result<(), String> {
+/// Streams closed bars, reconnecting with the Java back-off until the receiver goes away.
+/// Java gives up after five failed attempts in a row; here `outage` then holds the reason
+/// and the attempts go on at the last delay until data arrives again.
+pub async fn run(
+    subscription: Subscription,
+    bars: Sender<ClosedBar>,
+    outage: watch::Sender<Option<String>>,
+) {
     let mut attempts = 0;
     loop {
-        let Err(reason) = session(&subscription, &bars, &mut attempts).await else {
-            return Ok(());
+        let Err(reason) = session(&subscription, &bars, &mut attempts, &outage).await else {
+            return;
         };
-        let Some(delay) = BACKOFF.get(attempts) else {
-            return Err(reason);
-        };
+        let delay = BACKOFF[attempts.min(BACKOFF.len() - 1)];
+        if attempts >= BACKOFF.len() {
+            outage.send_if_modified(|current| {
+                let first = current.is_none();
+                if first {
+                    *current = Some(reason.clone());
+                }
+                first
+            });
+        }
         tracing::warn!(
             "[kline] reconnecting {:?} {}@{} in {delay}s: {reason}",
             subscription.provider,
             subscription.symbol,
             subscription.interval
         );
-        attempts += 1;
-        tokio::time::sleep(Duration::from_secs(*delay)).await;
+        attempts = attempts.saturating_add(1);
+        tokio::time::sleep(Duration::from_secs(delay)).await;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::future::pending;
     use tokio::net::TcpListener;
 
     const BINANCE: &str = r#"{"e":"kline","k":{"t":1766448000000,"T":1766534399999,"o":"84000.10","h":"85000","l":"83000","c":"84500.5","v":"12.34500000","x":true}}"#;
@@ -326,7 +351,12 @@ mod tests {
             request.to_string()
         });
         let (sender, mut receiver) = tokio::sync::mpsc::channel(4);
-        let client = tokio::spawn(run(Subscription::okx(&url, "BTCUSDT", "1h"), sender));
+        let (outage, _) = watch::channel(None);
+        let client = tokio::spawn(run(
+            Subscription::okx(&url, "BTCUSDT", "1h"),
+            sender,
+            outage,
+        ));
         let bar = receiver.recv().await.unwrap();
         assert_eq!(bar.symbol, "BTCUSDT");
         assert_eq!(
@@ -334,5 +364,40 @@ mod tests {
             r#"{"op":"subscribe","args":[{"channel":"candle1H","instId":"BTC-USDT"}]}"#
         );
         client.abort();
+    }
+
+    /// The clock is paused, so the back-off passes at once.
+    #[tokio::test(start_paused = true)]
+    async fn a_long_outage_is_reported_once_and_the_stream_comes_back() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let (sender, mut receiver) = tokio::sync::mpsc::channel(4);
+        let (outage, mut state) = watch::channel(None);
+        let subscription = Subscription::okx(&format!("ws://{address}"), "BTCUSDT", "1h");
+        let client = tokio::spawn(run(subscription, sender, outage));
+        state.changed().await.unwrap();
+        assert!(state.borrow_and_update().is_some());
+        let listener = TcpListener::bind(address).await.unwrap();
+        // The paused clock can run ahead of a real socket, so take every attempt.
+        let server = tokio::spawn(async move {
+            loop {
+                let (stream, _) = listener.accept().await.unwrap();
+                tokio::spawn(async move {
+                    let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await else {
+                        return;
+                    };
+                    socket.next().await;
+                    let _ = socket.send(Message::text(OKX)).await;
+                    pending::<()>().await;
+                });
+            }
+        });
+        assert_eq!(receiver.recv().await.unwrap().symbol, "BTCUSDT");
+        state.changed().await.unwrap();
+        assert!(state.borrow().is_none());
+        assert!(!client.is_finished());
+        client.abort();
+        server.abort();
     }
 }

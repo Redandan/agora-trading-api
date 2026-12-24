@@ -73,6 +73,16 @@ pub(crate) fn not_submitted(side: &str, error: &str) -> String {
     )
 }
 
+/// Java keeps such a reservation as unconfirmed.
+pub(crate) fn rejected(side: &str, client_id: &str, error: &str) -> String {
+    format!(
+        "【{}未成立｜509 策略】\n狀態：確定沒有成立訂單（交易所拒絕或未連上）\n\
+         系統處理：已解除保留；本根 K 線不重送\n追蹤編號：{client_id}\n錯誤摘要：{}",
+        action(side),
+        safe(error)
+    )
+}
+
 pub(crate) fn unconfirmed(side: &str, client_id: &str, error: &str) -> String {
     format!(
         "【{}狀態待確認｜509 策略】\n狀態：尚未確認交易所是否接受或成交\n\

@@ -111,6 +111,9 @@ pub struct BarReport {
     pub events: Vec<LaneEvent>,
     /// Where Java would have thrown. Rows committed before it stay committed.
     pub error: Option<LaneError>,
+    /// An open lot whose exit could not be judged for lack of a price; no audit row
+    /// records it.
+    pub exit_price_unavailable: bool,
 }
 
 #[derive(Debug, Default)]
@@ -187,8 +190,13 @@ impl<B: Broker> DraLane<B> {
             return report;
         }
         let _serial = self.live.lock().await;
-        let (disposition, error) =
-            live::evaluate(&self.context, observation, &mut report.events).await;
+        let (disposition, error) = live::evaluate(
+            &self.context,
+            observation,
+            &mut report.events,
+            &mut report.exit_price_unavailable,
+        )
+        .await;
         report.disposition = Some(disposition);
         report.error = error;
         report

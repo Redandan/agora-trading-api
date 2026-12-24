@@ -2,6 +2,7 @@
 //! 509 orders; the DRA notices are additions for what it only writes to the audit table.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::Ordering;
 
 use agora_adapters::db::Kline;
 use agora_core::position::Position;
@@ -73,7 +74,81 @@ pub(super) fn lane_died(core: &Core, lane: &str, error: &str) {
     );
 }
 
+/// One notice per owner and cause; the kind's cooldown keeps a lasting cause quiet.
+fn blocked(core: &Core, owner: &str, side: &str, code: &str) {
+    // What follows a colon is free error text, which would make every notice new.
+    let cause = code.split(':').next().unwrap_or(code);
+    let (kind, text) = if cause.starts_with("STRATEGY_EXPOSURE_CAP_") {
+        let text = render::limit_reached(owner, code, Utc::now());
+        (Kind::LimitReached, text)
+    } else {
+        let text = render::order_blocked(owner, side, code, Utc::now());
+        (Kind::OrderBlocked, text)
+    };
+    core.alert(kind, format!("blocked:{owner}:{cause}"), text);
+}
+
+/// What owner 509 only writes to the audit table when it does not order.
+fn blocked_509(core: &Core, report: &agora_lane_509::Report) {
+    for (_, record) in &report.audits {
+        let decision = record.context.get("decision").and_then(Value::as_str);
+        let (side, code) = match (record.event_type, decision) {
+            ("ENTRY_SKIP", Some("BUY")) => ("買進", record.blocker.as_deref()),
+            ("ENTRY_SKIP", Some("SELL")) => ("出場", record.blocker.as_deref()),
+            ("AUTOTRADE_FAIL", Some("SELL")) => (
+                "出場",
+                record
+                    .reason
+                    .as_deref()
+                    .filter(|r| *r == "EXIT_INSTRUMENT_RULES_UNAVAILABLE"),
+            ),
+            _ => continue,
+        };
+        let Some(code) = code else {
+            continue;
+        };
+        // A redelivered bar is normal, and a stuck reservation has its own notice.
+        if code.starts_with("DUPLICATE_BAR") || code == "UNRESOLVED_509_ORDER_RESERVATION" {
+            continue;
+        }
+        blocked(core, "509", side, code);
+    }
+    if let Some(code) = report.exit_skipped {
+        blocked(core, "509", "出場", code);
+    }
+}
+
+/// The DRA checks that leave a lot unsold. A lot below the minimum size is reported by
+/// `stranded_lot`, and unconfirmed orders by `unresolved`.
+const DRA_EXIT_BLOCKERS: [&str; 9] = [
+    "DRA_SINGLE_LOT_INVARIANT_BROKEN",
+    "DRA_OPEN_LOT_ACCOUNTING_INCOMPLETE",
+    "DRA_EXIT_INSTRUMENT_RULES_UNAVAILABLE",
+    "DRA_EXIT_PRICE_PROTECTION_UNAVAILABLE",
+    "DRA_EXIT_BTC_BALANCE_UNAVAILABLE",
+    "DRA_OWNED_BTC_NOT_FULLY_AVAILABLE",
+    "DRA_SELL_ATTEMPT_RESERVATION_FAILED",
+    "DRA_RESERVED_SELL_QUANTITY_MISMATCH",
+    "DRA_SELL_EVIDENCE_RESERVATION_FAILED",
+];
+
+fn blocked_dra(core: &Core, report: &BarReport) {
+    for event in &report.events {
+        let code = [&event.blocker, &event.reason]
+            .into_iter()
+            .flatten()
+            .find(|code| DRA_EXIT_BLOCKERS.contains(&code.as_str()));
+        if let Some(code) = code {
+            blocked(core, "DRA", "出場", code);
+        }
+    }
+    if report.exit_price_unavailable {
+        blocked(core, "DRA", "出場", "DRA_EXIT_PRICE_UNAVAILABLE");
+    }
+}
+
 pub(super) fn owner_509(core: &Core, report: &agora_lane_509::Report) {
+    blocked_509(core, report);
     for alert in &report.alerts {
         let kind = match alert.level {
             agora_lane_509::Level::Critical => Kind::TradeAlert,
@@ -146,6 +221,33 @@ pub(super) async fn stranded_lot(core: &Core) {
         format!("stranded-lot:{lot}"),
         render::stranded_lot(lot, &quantity, Utc::now()),
     );
+}
+
+/// Consecutive failed reads before anybody is told: twenty to thirty minutes of failure.
+const ACCOUNT_FAILURES: u32 = 3;
+
+/// A signed read, so that a key OKX no longer accepts is noticed before an order needs
+/// it. It proves reading only, not the right to trade.
+pub(super) async fn okx_account(core: &Core) {
+    if !core.settings.okx.enabled {
+        return;
+    }
+    let error = match core.account.trading_holdings().await {
+        Ok(_) => {
+            core.account_failures.store(0, Ordering::Relaxed);
+            return;
+        }
+        Err(error) => error.to_string(),
+    };
+    let failures = core.account_failures.fetch_add(1, Ordering::Relaxed) + 1;
+    tracing::warn!("[OKX] account read failed {failures} times: {error}");
+    if failures >= ACCOUNT_FAILURES {
+        core.alert(
+            Kind::OkxAccountUnavailable,
+            "okx-account",
+            render::okx_account_unavailable(failures, &error, Utc::now()),
+        );
+    }
 }
 
 /// Owner 509 acts only when the daily bar arrives, so a bar nobody received is a day it
@@ -280,6 +382,7 @@ async fn blocker(core: &Core, bar: &Kline) -> Result<Option<String>, sqlx::Error
 
 pub(super) async fn dra(core: &Core, bar: &Kline, report: &BarReport) {
     unresolved(core, &report.events);
+    blocked_dra(core, report);
     if let Some(error) = &report.error {
         lane_died(core, "dra", &error.to_string());
         return;

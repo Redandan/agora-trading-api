@@ -54,6 +54,16 @@ sudo systemctl restart agora-trading-rust.service
 - 放棄重啟後，修好原因再 `sudo systemctl reset-failed agora-trading-rust.service && sudo systemctl start agora-trading-rust.service`。
 - nginx 路由：`TRADING_PORT=8084 bash scripts/install_nginx_path.sh`（在 checkout 根目錄執行；只改 `/api/trading/` 與 MCP 路由，改壞會自己還原）。
 
+下單與帳戶告警（經服務本身的 Telegram 通知，同一原因有冷卻）：
+
+| 通知 | 情況 | 冷卻 |
+| --- | --- | --- |
+| `ORDER_BLOCKED` | 509 買進或出場被擋、DRA 出場前檢查失敗、取不到現價 | 6 小時（509 每根日線最多一則） |
+| `LIMIT_REACHED` | 509 達到曝險上限 | 7 天 |
+| `OKX_ACCOUNT_UNAVAILABLE` | OKX 私有唯讀查詢每 10 分鐘一次，連續 3 次失敗（緊急，`TRADING_NOTIFY_MUTE` 不會靜音） | 6 小時 |
+
+`health/execution` 不看 OKX 帳戶：金鑰失效時重啟沒有用，回 503 只會讓監看腳本報「服務可能停了」、讓部署驗證失敗。查詢只證明能讀，不證明有下單權限。
+
 ## 4. 授權的實盤設定
 
 以下是使用者授權過的上限，不是預設值。改任何一項都要重新授權。

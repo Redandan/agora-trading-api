@@ -36,11 +36,13 @@ pub(crate) async fn evaluate<B: Broker>(
     context: &Context<B>,
     observation: &Observation,
     events: &mut Vec<LaneEvent>,
+    exit_price_unavailable: &mut bool,
 ) -> (String, Option<LaneError>) {
     let mut run = Run {
         context,
         observation,
         events,
+        exit_price_unavailable,
     };
     let (disposition, error) = match run.entry_and_exit().await {
         Ok(disposition) => (disposition, None),
@@ -54,6 +56,7 @@ struct Run<'a, B> {
     context: &'a Context<B>,
     observation: &'a Observation,
     events: &'a mut Vec<LaneEvent>,
+    exit_price_unavailable: &'a mut bool,
 }
 
 impl<'a, B: Broker> Run<'a, B> {
@@ -686,7 +689,10 @@ impl<'a, B: Broker> Run<'a, B> {
         let broker = self.broker()?;
         let price = match broker.last_price(SYMBOL).await {
             Some(price) if price.is_positive() => price,
-            _ => return Ok(false),
+            _ => {
+                *self.exit_price_unavailable = true;
+                return Ok(false);
+            }
         };
         let net_return = estimated_net_return(traded, entry, &price);
         if net_return.compare(&dra::net_profit_trigger()).is_lt() {

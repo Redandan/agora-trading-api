@@ -39,10 +39,16 @@ pub enum Kind {
     OrderStuck,
     /// Owner 509 never received a daily bar.
     DailyBarMissed,
+    /// An order or an exit that should have been tried was not, and a person can fix it.
+    OrderBlocked,
+    /// A buy stopped by the strategy's own exposure cap, which is how the cap works.
+    LimitReached,
+    /// Signed OKX reads keep failing, so no order could be sent either.
+    OkxAccountUnavailable,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 15] = [
+    pub const ALL: [Kind; 18] = [
         Kind::Advice,
         Kind::Startup,
         Kind::DailySummary,
@@ -58,6 +64,9 @@ impl Kind {
         Kind::ExecutionLockLost,
         Kind::OrderStuck,
         Kind::DailyBarMissed,
+        Kind::OrderBlocked,
+        Kind::LimitReached,
+        Kind::OkxAccountUnavailable,
     ];
 
     pub fn name(self) -> &'static str {
@@ -77,6 +86,9 @@ impl Kind {
             Kind::ExecutionLockLost => "EXECUTION_LOCK_LOST",
             Kind::OrderStuck => "ORDER_STUCK",
             Kind::DailyBarMissed => "DAILY_BAR_MISSED",
+            Kind::OrderBlocked => "ORDER_BLOCKED",
+            Kind::LimitReached => "LIMIT_REACHED",
+            Kind::OkxAccountUnavailable => "OKX_ACCOUNT_UNAVAILABLE",
         }
     }
 
@@ -86,18 +98,24 @@ impl Kind {
 
     pub fn severity(self) -> Severity {
         match self {
-            Kind::Advice | Kind::Startup | Kind::DailySummary | Kind::TradeFill => Severity::Info,
+            Kind::Advice
+            | Kind::Startup
+            | Kind::DailySummary
+            | Kind::TradeFill
+            | Kind::LimitReached => Severity::Info,
             Kind::MarketStale
             | Kind::HistoryIncomplete
             | Kind::StrategyError
             | Kind::StreamStopped
             | Kind::GapBackfill
-            | Kind::DailyBarMissed => Severity::Warning,
+            | Kind::DailyBarMissed
+            | Kind::OrderBlocked => Severity::Warning,
             Kind::DraStateRestoreFailed
             | Kind::DraOrderUnresolved
             | Kind::TradeAlert
             | Kind::ExecutionLockLost
-            | Kind::OrderStuck => Severity::Critical,
+            | Kind::OrderStuck
+            | Kind::OkxAccountUnavailable => Severity::Critical,
         }
     }
 
@@ -110,6 +128,9 @@ impl Kind {
             Kind::Advice | Kind::DailySummary | Kind::DailyBarMissed => Duration::days(7),
             // Checked every ten minutes while the row stays stuck.
             Kind::OrderStuck => Duration::hours(6),
+            // The hourly lane would otherwise repeat one cause every hour.
+            Kind::OrderBlocked | Kind::OkxAccountUnavailable => Duration::hours(6),
+            Kind::LimitReached => Duration::days(7),
             Kind::Startup
             | Kind::DraStateRestoreFailed
             | Kind::DraOrderUnresolved

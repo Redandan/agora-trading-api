@@ -57,8 +57,8 @@ Five-percent quantity changes also trigger revision. Expiry revalidates the plan
 for on-demand use but does not send an unchanged hourly push. An undelivered
 material change remains pending across that renewal.
 
-A cross-process file lock covers refresh and delivery to prevent blue/green
-instances from concurrently publishing. A crash after Telegram accepts a message
+A cross-process file lock covers refresh and delivery to prevent two
+processes from concurrently publishing. A crash after Telegram accepts a message
 but before the acknowledgement is saved can still cause a duplicate: delivery
 is at-least-once, not exactly-once. GET requests can update only this advisory
 file; they never modify exchange or database state.
@@ -89,16 +89,17 @@ claim that a matching exchange fill came from its suggestion. The conditional
 buy price remains a scenario until the actual sale and ownership are reconciled;
 automatic manual-order attribution/rebuy execution is outside this release.
 
-Production deployment, monitor enablement and its Telegram destination remain
-release decisions. No DB migration, historical repair, extra MCP tool, live
-strategy configuration, automatic order or fund movement is part of V1.
+Monitor enablement, notification enablement and the Telegram destination are
+deployment configuration. No DB migration, historical repair, extra MCP tool,
+live strategy configuration, automatic order or fund movement is part of V1.
 
 ## Acceptance
 
 Verify fee/rounding arithmetic, position isolation, complete data, pending-order
 review, no double use of sale proceeds, material revision/invalidation, restart
 and delivery failure behavior, authenticated endpoints and no write-capable
-exchange calls. Run the Rust tests. Example outputs must identify synthetic versus live inputs.
+exchange calls. Run the Rust tests. Example outputs must identify synthetic
+versus live inputs.
 
 Performance is not accepted by a passing software test. Future assessment must
 compare total BTC/USDT value against the same starting holdings kept unchanged,

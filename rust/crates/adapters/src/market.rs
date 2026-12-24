@@ -20,6 +20,8 @@ const OKX_PING: Duration = Duration::from_secs(25);
 /// A connection that stays silent this long is treated as lost.
 const SILENCE_LIMIT: Duration = Duration::from_secs(90);
 /// Without a limit a stalled handshake would leave the stream dead and unnoticed.
+/// Enough for the longest catch-up of the DRA lane.
+const CANDLE_PAGES: usize = 12;
 const CONNECT_LIMIT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, PartialEq)]
@@ -163,9 +165,10 @@ impl Subscription {
     }
 }
 
-/// The REST candles of `KlineGapDetector`: one GET of the latest 300 bars, keeping the
-/// confirmed ones that open within `[start, end]`. A row that cannot be read loses the
-/// whole answer, as the Java exception does.
+/// The REST candles of `KlineGapDetector`, keeping the confirmed ones that open within
+/// `[start, end]`. Java reads only the latest page; older pages are read while a full one
+/// still ends after `start`. A row that cannot be read loses the whole answer, as the Java
+/// exception does.
 pub async fn okx_candles(
     client: &reqwest::Client,
     base_url: &str,
@@ -186,19 +189,42 @@ pub async fn okx_candles(
         base_url.trim_end_matches('/'),
         instrument_id(symbol),
     );
-    let response = client.get(url).send().await.map_err(|e| e.to_string())?;
-    let status = response.status();
-    if !status.is_success() {
-        return Err(format!("HTTP {}", status.as_u16()));
-    }
-    let body = response.text().await.map_err(|e| e.to_string())?;
-    let root: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
-    if as_text(&root["code"]) != "0" {
-        return Err(as_text(&root["msg"]));
-    }
     let minutes = interval_minutes(interval).ok_or("unsupported interval")?;
+    let first = start.and_utc().timestamp_millis();
+    let mut after: Option<i64> = None;
+    let mut rows = Vec::new();
+    for _ in 0..CANDLE_PAGES {
+        let page = match after {
+            Some(after) => format!("{url}&after={after}"),
+            None => url.clone(),
+        };
+        let response = client.get(page).send().await.map_err(|e| e.to_string())?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(format!("HTTP {}", status.as_u16()));
+        }
+        let body = response.text().await.map_err(|e| e.to_string())?;
+        let root: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+        if as_text(&root["code"]) != "0" {
+            return Err(as_text(&root["msg"]));
+        }
+        let page = root["data"].as_array().cloned().unwrap_or_default();
+        // `history-candles` answers at most 100 rows.
+        let full = page.len() >= 100;
+        let oldest = page
+            .iter()
+            .filter_map(|row| as_text(&row[0]).parse::<i64>().ok())
+            .min();
+        rows.extend(page);
+        match oldest {
+            Some(oldest) if full && oldest > first && after.is_none_or(|a| oldest < a) => {
+                after = Some(oldest)
+            }
+            _ => break,
+        }
+    }
     let mut bars = Vec::new();
-    for row in root["data"].as_array().map_or(&[][..], Vec::as_slice) {
+    for row in &rows {
         if row.as_array().map_or(0, Vec::len) < 9 || as_text(&row[8]) != "1" {
             continue;
         }
@@ -399,5 +425,57 @@ mod tests {
         assert!(!client.is_finished());
         client.abort();
         server.abort();
+    }
+
+    /// A window older than one page is read back page by page.
+    #[tokio::test]
+    async fn older_candle_pages_are_read_until_the_window_is_covered() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        const HOUR: i64 = 3_600_000;
+        const FIRST: i64 = 1_766_448_000_000;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            // 150 hours, newest first, 100 a page.
+            for (from, to) in [(149, 50), (49, 0)] {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = [0u8; 2048];
+                let read = stream.read(&mut request).await.unwrap();
+                let request = String::from_utf8_lossy(&request[..read]).into_owned();
+                assert_eq!(request.contains("after="), from == 49, "{request}");
+                let rows: Vec<Value> = (to..=from)
+                    .rev()
+                    .map(|h| {
+                        let at = (FIRST + h * HOUR).to_string();
+                        serde_json::json!([at, "1", "1", "1", "1", "1", "0", "0", "1"])
+                    })
+                    .collect();
+                let body = serde_json::json!({"code": "0", "data": rows}).to_string();
+                let answer = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(answer.as_bytes()).await.unwrap();
+            }
+        });
+        let at = |h: i64| {
+            DateTime::from_timestamp_millis(FIRST + h * HOUR)
+                .unwrap()
+                .naive_utc()
+        };
+        let client = reqwest::Client::new();
+        let bars = okx_candles(
+            &client,
+            &url,
+            "history-candles",
+            "BTCUSDT",
+            "1h",
+            at(0),
+            at(149),
+        )
+        .await
+        .unwrap();
+        assert_eq!(bars.len(), 150);
+        server.await.unwrap();
     }
 }

@@ -37,10 +37,12 @@ pub enum Kind {
     ExecutionLockLost,
     /// A reservation no code can settle; a person has to check the exchange.
     OrderStuck,
+    /// Owner 509 never received a daily bar.
+    DailyBarMissed,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 14] = [
+    pub const ALL: [Kind; 15] = [
         Kind::Advice,
         Kind::Startup,
         Kind::DailySummary,
@@ -55,6 +57,7 @@ impl Kind {
         Kind::TradeAlert,
         Kind::ExecutionLockLost,
         Kind::OrderStuck,
+        Kind::DailyBarMissed,
     ];
 
     pub fn name(self) -> &'static str {
@@ -73,6 +76,7 @@ impl Kind {
             Kind::TradeAlert => "TRADE_ALERT",
             Kind::ExecutionLockLost => "EXECUTION_LOCK_LOST",
             Kind::OrderStuck => "ORDER_STUCK",
+            Kind::DailyBarMissed => "DAILY_BAR_MISSED",
         }
     }
 
@@ -87,7 +91,8 @@ impl Kind {
             | Kind::HistoryIncomplete
             | Kind::StrategyError
             | Kind::StreamStopped
-            | Kind::GapBackfill => Severity::Warning,
+            | Kind::GapBackfill
+            | Kind::DailyBarMissed => Severity::Warning,
             Kind::DraStateRestoreFailed
             | Kind::DraOrderUnresolved
             | Kind::TradeAlert
@@ -102,7 +107,7 @@ impl Kind {
             Kind::MarketStale => Duration::hours(1),
             Kind::HistoryIncomplete | Kind::StrategyError => Duration::hours(4),
             // The key already names the day or the revision.
-            Kind::Advice | Kind::DailySummary => Duration::days(7),
+            Kind::Advice | Kind::DailySummary | Kind::DailyBarMissed => Duration::days(7),
             // Checked every ten minutes while the row stays stuck.
             Kind::OrderStuck => Duration::hours(6),
             Kind::Startup

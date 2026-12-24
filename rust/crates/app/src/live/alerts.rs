@@ -8,7 +8,7 @@ use agora_core::position::Position;
 use agora_lane_dra::{BarReport, LaneEvent, MaintenanceReport};
 use agora_notify::{render, Kind};
 use agora_trade::stamp;
-use chrono::Utc;
+use chrono::{NaiveDateTime, NaiveTime, TimeDelta, Utc};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -136,6 +136,48 @@ pub(super) fn maintenance(core: &Core, report: &MaintenanceReport) {
     }
 }
 
+/// A lot too small to sell stays open and keeps the DRA lane from buying.
+pub(super) async fn stranded_lot(core: &Core) {
+    let Some((lot, quantity)) = core.dra.stranded_lot().await else {
+        return;
+    };
+    core.alert(
+        Kind::OrderStuck,
+        format!("stranded-lot:{lot}"),
+        render::stranded_lot(lot, &quantity, Utc::now()),
+    );
+}
+
+/// Owner 509 acts only when the daily bar arrives, so a bar nobody received is a day it
+/// skipped. It is not made up.
+pub(super) async fn missed_daily_bar(core: &Core, now: NaiveDateTime) {
+    // The bar of yesterday is due at midnight; allow it half an hour.
+    let yesterday = (now - TimeDelta::minutes(30)).date() - TimeDelta::days(1);
+    if !core.settings.tv.live() {
+        return;
+    }
+    let open = stamp(yesterday.and_time(NaiveTime::MIN));
+    let found: Result<(i64, i64), sqlx::Error> = sqlx::query_as(
+        "SELECT CAST(COALESCE(SUM(open_time = ?), 0) AS SIGNED), \
+         CAST(COALESCE(SUM(open_time < ?), 0) AS SIGNED) FROM md_kline \
+         WHERE symbol = 'BTCUSDT' AND interval_code = '1d' AND source = 'binance'",
+    )
+    .bind(&open)
+    .bind(&open)
+    .fetch_one(core.store.pool())
+    .await;
+    match found {
+        // With no earlier bar at all, the series is only starting.
+        Ok((0, earlier)) if earlier > 0 => core.alert(
+            Kind::DailyBarMissed,
+            format!("daily-bar-missed:{yesterday}"),
+            render::daily_bar_missed(&yesterday.to_string(), Utc::now()),
+        ),
+        Ok(_) => {}
+        Err(error) => tracing::warn!("[Notify] daily bar check unavailable: {error}"),
+    }
+}
+
 /// Reservations no bar has settled, from the rows themselves, so that one left by a crash
 /// or an earlier run is reported too. The caller keeps the lanes idle meanwhile.
 pub(super) async fn stuck_orders(core: &Core) {
@@ -169,6 +211,19 @@ async fn stuck(core: &Core) -> Result<BTreeMap<(&'static str, i64), String>, sql
     .await?;
     for (lot, order) in attempts {
         found.insert(("DRA", lot), text(order));
+    }
+    // A filled order whose fee never arrived holds back the exit just as well.
+    let unpaid: Vec<(i64, Vec<u8>)> = sqlx::query_as(
+        "SELECT live_signal_id, CAST(client_order_id AS BINARY) FROM bt_spot_execution_attempt \
+         WHERE strategy_contract = 'BTC_DAILY_REVERSAL_ACCUMULATION_V1' \
+         AND state IN ('RECONCILED_FILLED', 'RECONCILED_PARTIAL') \
+         AND fee_reconciliation_status = 'PENDING' AND created_at < ?",
+    )
+    .bind(stamp((Utc::now() - TimeDelta::minutes(30)).naive_utc()))
+    .fetch_all(core.store.pool())
+    .await?;
+    for (lot, order) in unpaid {
+        found.insert(("DRA 手續費未確認", lot), text(order));
     }
     let lots: Vec<LotRow> = sqlx::query_as(
         "SELECT id, strategy_id, CAST(filter_reason AS BINARY), CAST(auto_traded + 0 AS SIGNED) \
@@ -246,6 +301,9 @@ pub(super) async fn dra(core: &Core, bar: &Kline, report: &BarReport) {
             "history-incomplete:dra",
             render::history_incomplete("OKX BTCUSDT 1h", &code, Utc::now()),
         ),
+        Ok(Some(code)) if code != "EVENT_NOT_PROVEN_CLOSED" => {
+            lane_died(core, "dra", &format!("K 線被擋下，不出場也不買進：{code}"))
+        }
         Ok(_) => {}
         Err(error) => tracing::warn!("[Notify] DRA block check unavailable: {error}"),
     }

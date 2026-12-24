@@ -403,6 +403,7 @@ impl<'a, B: Broker> Run<'a, B> {
     async fn reconcile_outstanding_buy(&mut self) -> Result<bool, LaneError> {
         let context = self.context;
         let Some(attempt) = attempts::find_outstanding(&context.store, Side::Buy).await? else {
+            self.release_unattempted_reservations().await?;
             return Ok(false);
         };
         if attempt.state == State::Reserved {
@@ -607,6 +608,43 @@ impl<'a, B: Broker> Run<'a, B> {
             &error.message,
         )
         .await;
+        Ok(())
+    }
+
+    /// A crash between the lot row and its attempt row leaves a reservation no order can
+    /// belong to: nothing is sent before the attempt exists. Java keeps it for good.
+    async fn release_unattempted_reservations(&mut self) -> Result<(), LaneError> {
+        for lot in self.owned_open_rows().await? {
+            let marker = lot.filter_reason.as_deref().unwrap_or("");
+            let reserved = [":BUY_RESERVED:", ":BUY_ATTEMPT_RESERVATION_FAILED:"]
+                .iter()
+                .any(|state| marker.contains(state));
+            if lot.auto_traded == Some(true) || !reserved {
+                continue;
+            }
+            let client_order_id = marker
+                .split(':')
+                .find_map(|part| part.strip_prefix("CL="))
+                .unwrap_or("");
+            let released = sqlx::query(
+                "UPDATE bt_live_signal SET exit_time = ?, \
+                 exit_reason = 'DRA_BUY_RESERVATION_EXPIRED', filter_reason = ? \
+                 WHERE id = ? AND exit_time IS NULL AND auto_traded = 0 AND NOT EXISTS \
+                 (SELECT 1 FROM bt_spot_execution_attempt a WHERE a.live_signal_id = ?)",
+            )
+            .bind(stamp(self.context.now()))
+            .bind(position_reason(&format!(
+                "BUY_RESERVATION_EXPIRED:CL={client_order_id}"
+            )))
+            .bind(lot.id)
+            .bind(lot.id)
+            .execute(self.context.store.pool())
+            .await?;
+            if released.rows_affected() == 1 {
+                self.skip("DRA_UNATTEMPTED_BUY_RESERVATION_RELEASED", Some(lot.id))
+                    .await;
+            }
+        }
         Ok(())
     }
 
@@ -1348,6 +1386,39 @@ fn valid_fill(fill: TradeResult) -> Result<TradeResult, BrokerError> {
         return Err(BrokerError("DRA_OKX_FILL_INCOMPLETE".into(), None));
     }
     Ok(fill)
+}
+
+pub(crate) async fn stranded_lot<B: Broker>(context: &Context<B>) -> Option<(i64, String)> {
+    if !context.config.live_order_enabled() {
+        return None;
+    }
+    let broker = context.broker.as_ref()?;
+    let rows = sqlx::query(&attempts::select_lot(
+        "WHERE strategy_id = ? AND symbol = ? AND interval_code = ? AND exit_time IS NULL \
+         AND auto_traded = 1 ORDER BY bt_live_signal.id",
+    ))
+    .bind(LEDGER_STRATEGY_ID)
+    .bind(SYMBOL)
+    .bind(dra::INTERVAL)
+    .fetch_all(context.store.pool())
+    .await
+    .ok()?;
+    let lots: Vec<Lot> = rows
+        .iter()
+        .filter_map(|row| attempts::lot_row(row).ok())
+        .collect();
+    if lots.is_empty() {
+        return None;
+    }
+    let rules = broker.instrument_rules(SYMBOL).await.ok()?;
+    let minimum = rules.min_size.as_ref()?;
+    lots.iter().find_map(|lot| {
+        let traded = lot.traded_qty.as_ref()?;
+        floor_to_lot(traded, rules.lot_size.as_ref())
+            .compare(minimum)
+            .is_lt()
+            .then(|| (lot.id, traded.to_plain_string()))
+    })
 }
 
 fn floor_to_lot(quantity: &Dec, lot_size: Option<&Dec>) -> Dec {

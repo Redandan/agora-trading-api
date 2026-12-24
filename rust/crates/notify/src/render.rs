@@ -117,6 +117,25 @@ pub fn dra_order_rejected(client_order_id: &str, detail: &str, at: DateTime<Utc>
     layout(Kind::DraOrderUnresolved, "DRA 訂單未成立", &lines, at)
 }
 
+pub fn stranded_lot(lot: i64, quantity: &str, at: DateTime<Utc>) -> String {
+    let lines = [
+        format!("部位列：{lot}"),
+        format!("剩餘數量：{quantity} BTC（低於交易所最小下單量）"),
+        "影響：DRA 不會賣出它，也不會再買進".into(),
+        "處置：見切換手冊「賣不掉的零頭」".into(),
+    ];
+    layout(Kind::OrderStuck, "DRA 零頭部位，需人工處理", &lines, at)
+}
+
+pub fn daily_bar_missed(day: &str, at: DateTime<Utc>) -> String {
+    let lines = [
+        format!("日線：{day}（UTC）"),
+        "影響：509 這一天沒有評估，不買也不出場；不會補下單".into(),
+        "處置：需要的話人工確認當天是否應出場".into(),
+    ];
+    layout(Kind::DailyBarMissed, "509 漏掉一根日線", &lines, at)
+}
+
 pub fn order_stuck(owner: &str, lot: i64, client_order_id: &str, at: DateTime<Utc>) -> String {
     let lines = [
         format!("策略：{owner}"),

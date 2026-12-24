@@ -564,6 +564,54 @@ async fn an_unreadable_exchange_posts_nothing() {
     assert!(env.posts().is_empty() && env.lots().await.is_empty());
 }
 
+/// A crash between the lot row and the attempt row. No order can have been sent.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs AGORA_TEST_MYSQL"]
+async fn a_reservation_without_an_attempt_is_released() {
+    let env = Env::new("orphan").await;
+    env.sql(&format!(
+        "INSERT INTO bt_live_signal (strategy_id, symbol, interval_code, bar_open_time, \
+         entry_price, score, nn_output, notified_at, auto_traded, side, filter_reason, \
+         created_at, trailing_state) VALUES (-10001, 'BTCUSDT', '1h', '2026-01-01 00:00:00', \
+         1, 1, 0, NOW(6), 0, 'LONG', '{PREFIX}BUY_RESERVED:CL=DRA1BORPHAN:REASON=x', NOW(6), \
+         'ENTERED')"
+    ))
+    .await;
+    let report = env.bar(0).await;
+    assert_eq!(report.disposition.as_deref(), Some("BUY_PATH_HANDLED"));
+    let lots = env.lots().await;
+    assert!(lots[0].contains("DRA_BUY_RESERVATION_EXPIRED"), "{lots:?}");
+    assert_eq!(env.posts(), [(BUY_ID.into(), "buy".into())]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs AGORA_TEST_MYSQL"]
+async fn a_lot_below_the_minimum_size_is_reported() {
+    let env = Env::new("stranded").await;
+    env.open_lot().await;
+    assert_eq!(env.lane.stranded_lot().await, None);
+    env.sql("UPDATE bt_live_signal SET traded_qty = 0.00000001")
+        .await;
+    let (_, quantity) = env.lane.stranded_lot().await.expect("too small to sell");
+    assert!(quantity.starts_with("0.00000001"), "{quantity}");
+}
+
+/// Bars filled in after an outage arrive late; they must not order anything.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs AGORA_TEST_MYSQL"]
+async fn a_backfilled_bar_orders_nothing() {
+    let env = Env::new("late_bar").await;
+    let kline = env.arrive(entry_bar()).await;
+    *env.now.lock().unwrap() += HOUR(3);
+    let report = env.process().on_closed_bar(&kline).await;
+    let disposition = report.disposition.expect("evaluated");
+    assert!(
+        disposition.starts_with("SCOPE_BLOCKED:DRA_LIVE_SIGNAL_STALE_"),
+        "{disposition}"
+    );
+    assert!(env.posts().is_empty());
+}
+
 // ---------------------------------------------------------------- sell faults
 
 #[tokio::test(flavor = "multi_thread")]

@@ -663,6 +663,84 @@ async fn reservations_left_by_an_earlier_run_are_reported_once() {
     live.shutdown().await;
 }
 
+/// The stored DRA state is days old and the hours since are not in `md_kline`.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs AGORA_TEST_MYSQL"]
+async fn the_gap_scan_reaches_back_to_where_the_dra_state_stopped() {
+    use agora_core::dra;
+    let env = Env::new("longgap").await;
+    let now = now().duration_trunc(TimeDelta::hours(1)).unwrap() + TimeDelta::minutes(1);
+    let end = now - TimeDelta::minutes(1) - TimeDelta::hours(1);
+    let last = end - TimeDelta::hours(60);
+    let mut state = dra::initial_state();
+    state.last_processed_bar_open_time = Some(last);
+    let canonical = dra::state_json(&state);
+    let snapshot = serde_json::json!({
+        "evidenceSchemaVersion": "BTC_DRA_RUNTIME_EVIDENCE_V1",
+        "barOpenTime": last.format("%Y-%m-%dT%H:%M:%S").to_string(),
+        "stateAfterCanonicalJson": canonical,
+        "stateAfterSha256": dra::state_sha256(&canonical),
+    })
+    .to_string();
+    sqlx::query(
+        "INSERT INTO bt_runtime_decision_evidence (decision_id, evidence_time, symbol, side, \
+         interval_code, signal_source, policy_mode, execution_mode, order_sent, \
+         features_snapshot_json, final_outcome, selected_action, created_at, updated_at) VALUES (1, NOW(6), \
+         'BTCUSDT', 'LONG', '1h', 'X', 'BTC_DAILY_REVERSAL_ACCUMULATION_V1', 'SHADOW_ONLY', 0, \
+         ?, 'BLOCKED_DATA_QUALITY', 'X', NOW(6), NOW(6))",
+    )
+    .bind(snapshot)
+    .execute(env.store.pool())
+    .await
+    .unwrap();
+    env.candles.lock().unwrap().rows = (0..90)
+        .map(|back| okx_row(end - TimeDelta::hours(back), "1"))
+        .collect();
+    let live = env.start().await.unwrap();
+    // The 60 hours after `last`, not only the latest 26.
+    let filled = gap::detect_and_backfill(&live.core, now).await.unwrap();
+    assert_eq!(filled, 60);
+    assert!(env.fake.state().posts.is_empty());
+    live.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs AGORA_TEST_MYSQL"]
+async fn a_missed_daily_bar_and_a_missing_fee_are_reported() {
+    let env = Env::new("missed").await;
+    env.sql(
+        "INSERT INTO bt_spot_execution_attempt (live_signal_id, strategy_contract, side, \
+         attempt_sequence, signal_bar_open_time, trigger_bar_open_time, client_order_id, state, \
+         provider, provider_order_id, fee_reconciliation_status, applied_fee_usdt, \
+         applied_fill_quantity, applied_gross_quote_amount, version, created_at, updated_at) \
+         VALUES (7, 'BTC_DAILY_REVERSAL_ACCUMULATION_V1', 'BUY', 1, NOW(6), NOW(6), 'DRAFEE', \
+         'RECONCILED_FILLED', 'OKX', '1', 'PENDING', 0, 0, 0, 0, '2026-01-01', '2026-01-01')",
+    )
+    .await;
+    let live = env.start().await.unwrap();
+    let today = now().date().and_hms_opt(12, 0, 0).unwrap();
+    // A series with no history is only starting.
+    alerts::missed_daily_bar(&live.core, today).await;
+    assert!(!env.kinds().contains(&Kind::DailyBarMissed));
+    let old = today.date() - chrono::Days::new(5);
+    env.sql(&format!(
+        "INSERT INTO md_kline (symbol, interval_code, source, open_time, close_time, open_price, \
+         high_price, low_price, close_price, volume, created_at, updated_at) VALUES ('BTCUSDT',\
+         '1d','binance','{old}','{old}',1,1,1,1,1,NOW(6),NOW(6))"
+    ))
+    .await;
+    alerts::missed_daily_bar(&live.core, today).await;
+    assert!(env.kinds().contains(&Kind::DailyBarMissed));
+    live.core.maintain().await;
+    assert!(env
+        .notices
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|n| n.kind == Kind::OrderStuck && n.text.contains("DRAFEE")));
+    live.shutdown().await;
+}
+
 #[test]
 fn only_actionable_trade_messages_get_the_java_footer() {
     let sell = "【BTC 賣出成交｜509 策略】\n平台：OKX 現貨";

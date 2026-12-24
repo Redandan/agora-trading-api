@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use agora_adapters::market::{self, ClosedBar};
+use agora_core::dra::MAX_CATCH_UP_BARS;
 use agora_notify::Kind;
 use agora_trade::stamp;
 use chrono::{NaiveDateTime, TimeDelta, Timelike};
@@ -132,7 +133,19 @@ pub(super) async fn detect_and_backfill(
         return Ok(0);
     }
     let end = align(now, TimeDelta::hours(1)) - TimeDelta::hours(1);
-    let start = end - TimeDelta::hours(25);
+    let mut start = end - TimeDelta::hours(25);
+    // Java looks back 25 hours only, so a longer outage leaves a hole the DRA lane can
+    // never cross. Bars this old are stale and can order nothing.
+    match core.dra.last_processed_bar().await {
+        Ok(Some(last)) => {
+            let next = last + TimeDelta::hours(1);
+            if next < start && end - next < TimeDelta::hours(MAX_CATCH_UP_BARS as i64) {
+                start = next;
+            }
+        }
+        Ok(None) => {}
+        Err(error) => tracing::warn!("[KlineGap] DRA state unavailable: {error}"),
+    }
     let total = fill(core, HOURLY, start, end, now).await?;
     // One or two bars are the usual stream delay.
     if total >= 3 {

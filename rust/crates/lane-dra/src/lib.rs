@@ -194,6 +194,21 @@ impl<B: Broker> DraLane<B> {
         report
     }
 
+    /// Where the next catch-up starts from, so that its history can be filled.
+    pub async fn last_processed_bar(&self) -> Result<Option<NaiveDateTime>, LaneError> {
+        if !self.context.config.runtime_evidence_enabled {
+            return Ok(None);
+        }
+        let mut db = self.context.store.pool().acquire().await?;
+        runtime::last_processed(&mut db, &self.context.config).await
+    }
+
+    /// `(lot, quantity)` of an open lot the exchange would refuse to sell as too small.
+    /// Nothing closes it, and it keeps the lane from buying.
+    pub async fn stranded_lot(&self) -> Option<(i64, String)> {
+        live::stranded_lot(&self.context).await
+    }
+
     /// The ten minute maintenance clock: receipts only, never a new order.
     pub async fn maintain(&self) -> MaintenanceReport {
         let _serial = self.maintenance.lock().await;

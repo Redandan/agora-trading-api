@@ -11,10 +11,3 @@ load_env_file() {
     case "$key" in [A-Za-z_]*) export "$key=$value" ;; esac
   done < "$1"
 }
-
-# PIDs of a running Java trading service. Without pgrep nothing can be ruled out, so it
-# reports "unknown" and live refuses to start.
-java_trading_pids() {
-  command -v pgrep >/dev/null 2>&1 || { echo unknown; return; }
-  pgrep -f 'java.*agora-trading-api[^ ]*\.jar' || true
-}

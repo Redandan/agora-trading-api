@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Read-only checks for unfinished orders, used before a rollback to Java: SELECT statements and environment variable
-# names. No value from the env file is printed. Exit 1 when something blocks the switch.
+# Read-only checks for unfinished orders: SELECT statements and environment variable
+# names. No value from the env file is printed. Exit 1 when something blocks.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/env.sh"
-ENV_FILE="${ENV_FILE:-/home/ubuntu/.env.trading.secrets}"
+ENV_FILE="${ENV_FILE:-/home/ubuntu/.env.trading.rust}"
 load_env_file "$ENV_FILE"
 failed=0
 bad() { echo "BLOCK  $*"; failed=1; }
@@ -21,26 +21,9 @@ if [ "${TRADING_BTC_DRA_MODE:-OFF}" != OFF ] && [ "${TRADING_RUNTIME_EVIDENCE_EN
   bad "DRA is ${TRADING_BTC_DRA_MODE} but TRADING_RUNTIME_EVIDENCE_ENABLED is not true: Rust would ignore every bar"
 fi
 [ "${META_CONTROL_HOURLY_ORCHESTRATOR_ENABLED:-false}" = true ] \
-  || note "gap backfill is off (META_CONTROL_HOURLY_ORCHESTRATOR_ENABLED), as in this Java setting"
+  || note "gap backfill is off (META_CONTROL_HOURLY_ORCHESTRATOR_ENABLED)"
 [ "${TRADING_NOTIFY_CHANNEL:-OFF}" = TELEGRAM ] \
   || note "Rust will send no Telegram message (TRADING_NOTIFY_CHANNEL is not TELEGRAM)"
-
-# The running Java process may have settings the env file does not.
-pid="$(java_trading_pids | head -1)"
-if [ -n "$pid" ] && [ -r "/proc/$pid/environ" ]; then
-  while IFS='=' read -r -d '' key value; do
-    case "$key" in
-      TRADING*|MARKET_*|SPRING_*|META_*|TELEGRAM_*|MCP_*)
-        [ "$key" = PORT ] && continue
-        if [ -z "${!key+x}" ]; then note "Java has $key, the env file does not"
-        elif [ "${!key}" != "$value" ]; then note "$key differs between Java and the env file"
-        fi ;;
-    esac
-  done < "/proc/$pid/environ"
-  note "Java command line -D settings: $(tr '\0' '\n' < "/proc/$pid/cmdline" | grep '^-D' | cut -d= -f1 | tr '\n' ' ')"
-else
-  note "no readable Java process: its environment was not compared"
-fi
 
 url="${SPRING_DATASOURCE_URL#jdbc:mysql://}"
 url="${url%%\?*}"

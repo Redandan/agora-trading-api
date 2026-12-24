@@ -38,6 +38,8 @@ pub struct Config {
     pub advice_valid_minutes: i64,
     pub advice_state_file: String,
     pub cors_origins: Vec<String>,
+    pub signals_enabled: bool,
+    pub signals_url: String,
     pub notify: NotifyConfig,
     /// `Some` only under `TRADING_EXECUTION=live`.
     pub live: Option<live::Settings>,
@@ -144,6 +146,8 @@ impl Config {
                 "TRADING_BTC_ORDER_ADVICE_STATE_FILE",
                 &format!("{home}/.agora-state/btc-order-advice-v1.json"),
             ),
+            signals_enabled: flag("TRADING_MARKET_SIGNALS_ENABLED")?,
+            signals_url: var("TRADING_STABLECOIN_URL", "https://stablecoins.llama.fi"),
             cors_origins: var(
                 "TRADING_CORS_ALLOWED_ORIGINS",
                 "http://localhost:*,http://127.0.0.1:*",

@@ -9,6 +9,7 @@ mod live;
 mod mcp;
 mod notify;
 mod report;
+mod signals;
 mod text;
 
 use std::net::SocketAddr;
@@ -24,6 +25,7 @@ pub struct App {
     pub db: Db,
     pub okx: Okx,
     pub advice: advice::Service,
+    pub signals: signals::Service,
     /// `None` when the outbox cannot be opened.
     pub notifier: Option<agora_notify::Notifier<notify::Sender>>,
     pub started_at: String,
@@ -52,7 +54,9 @@ fn build() -> Result<App, String> {
         notifications_enabled: config.advice_notifications_enabled,
     });
     let notifier = notify::build(&config)?;
+    let signals = signals::Service::new(config.signals_enabled, config.signals_url.clone());
     Ok(App {
+        signals,
         notifier,
         db: database,
         okx,

@@ -409,7 +409,7 @@ fn layouts_name_the_time_zone_and_mark_severity() {
     );
     assert!(render::market_stale("OKX", None, at).starts_with("【注意】行情停滯"));
     assert!(render::startup("abc", &[Kind::Advice].into(), false, at).contains("ADVICE：關"));
-    let summary = render::daily_summary(&"長".repeat(5000), &[("SENT".into(), 3)], at);
+    let summary = render::daily_summary(&"長".repeat(5000), &[], &[("SENT".into(), 3)], at);
     assert!(summary.chars().count() <= agora_notify::MESSAGE_LIMIT);
     assert!(summary.contains("送出 3、抑制 0"));
     assert!(render::history_incomplete("1d", "缺 2 根", at).contains("缺漏：缺 2 根"));

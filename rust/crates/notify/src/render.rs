@@ -40,20 +40,26 @@ pub fn startup(version: &str, disabled: &BTreeSet<Kind>, muted: bool, at: DateTi
 }
 
 /// `counts` are the outbox totals of the last 24 hours.
-pub fn daily_summary(situation: &str, counts: &[(String, i64)], at: DateTime<Utc>) -> String {
+pub fn daily_summary(
+    situation: &str,
+    market: &[String],
+    counts: &[(String, i64)],
+    at: DateTime<Utc>,
+) -> String {
     let count = |name: &str| {
         counts
             .iter()
             .find(|(status, _)| status == name)
             .map_or(0, |(_, n)| *n)
     };
-    let lines = [format!(
+    let mut lines = vec![format!(
         "過去 24 小時通知：送出 {}、抑制 {}、失敗 {}、結果不明 {}",
         count("SENT"),
         count("SUPPRESSED"),
         count("FAILED"),
         count("UNKNOWN")
     )];
+    lines.extend_from_slice(market);
     let tail = layout(Kind::DailySummary, "每日摘要", &lines, at);
     // The notification counts matter most, so only the overview is cut.
     let room = crate::MESSAGE_LIMIT.saturating_sub(tail.chars().count() + 8);
@@ -67,6 +73,15 @@ pub fn daily_summary(situation: &str, counts: &[(String, i64)], at: DateTime<Utc
         situation.to_string()
     };
     format!("{tail}\n\n{overview}")
+}
+
+pub fn stablecoin_flow(seen: &str, detail: &str, at: DateTime<Utc>) -> String {
+    let lines = [
+        seen.to_string(),
+        detail.to_string(),
+        "僅供觀察，不影響下單，也不是買賣建議".into(),
+    ];
+    layout(Kind::StablecoinFlow, "穩定幣流向", &lines, at)
 }
 
 pub fn market_stale(source: &str, last_close: Option<DateTime<Utc>>, at: DateTime<Utc>) -> String {

@@ -212,6 +212,23 @@ async fn plan_as_of(
     Ok(plan)
 }
 
+/// Open time of the last bar the stored state has processed.
+pub(crate) async fn last_processed(
+    db: &mut MySqlConnection,
+    config: &Config,
+) -> Result<Option<NaiveDateTime>, LaneError> {
+    let lane = Lane {
+        db: Mutex::new(db),
+        config,
+        before: None,
+    };
+    Ok(lane
+        .restore()
+        .await?
+        .and_then(|restored| restored.state)
+        .and_then(|state| state.last_processed_bar_open_time))
+}
+
 /// Inserts the planned rows and returns the observation.
 async fn insert(
     db: &mut MySqlConnection,

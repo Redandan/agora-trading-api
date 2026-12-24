@@ -265,6 +265,8 @@ impl Core {
         let _quiet = self.working.write().await;
         if !self.stopping() && self.lock.held().await {
             alerts::stuck_orders(self).await;
+            alerts::stranded_lot(self).await;
+            alerts::missed_daily_bar(self, Utc::now().naive_utc()).await;
         }
     }
 

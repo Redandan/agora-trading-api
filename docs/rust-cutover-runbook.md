@@ -243,6 +243,20 @@ UPDATE bt_live_signal SET exit_time = UTC_TIMESTAMP(6), exit_reason = 'DRA_BUY_R
 
 DRA 嘗試停在 `RESERVED` 表示還沒送出，下一根日線會自己過期，不用處理。`PROVIDER_ACCEPTED` 表示交易所收過這張單，不適用上面的 SQL，保留現狀另外處理。
 
+### 賣不掉的零頭（`DRA 零頭部位，需人工處理`）
+
+DRA 部位剩下的數量低於 OKX 最小下單量時，不會賣出，也會擋住之後的買進。程式不會自己關掉它。
+
+`DRA 手續費未確認` 的告警是另一種：訂單已成交但手續費超過 30 分鐘沒有回條，出場會被擋住。維護每 10 分鐘會重查；一直沒有回來就帶著成交明細另外處理，不要套用上面的 SQL。
+
+確定要放棄這筆零頭時（BTC 留在帳戶，不再由 DRA 管理）：停服務，執行下面這條，必須剛好 1 列，再啟動。
+
+```sql
+UPDATE bt_live_signal SET exit_time = UTC_TIMESTAMP(6), exit_reason = 'DRA_DUST_CLOSED_MANUAL',
+  filter_reason = REPLACE(REPLACE(filter_reason, ':OPEN_PARTIAL:', ':CLOSED:'), ':OPEN:', ':CLOSED:')
+ WHERE id = <LOT> AND exit_time IS NULL AND strategy_id = -10001;
+```
+
 ## 4. 回退
 
 觸發條件（任一）：重複下單、成交沒有入帳、DRA 狀態還原失敗、行情停止超過兩根 bar、任何解釋不了的下單行為。

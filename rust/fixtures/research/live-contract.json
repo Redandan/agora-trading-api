@@ -1,0 +1,240 @@
+{
+  "accounting" : "30_USDT_INCLUSIVE_BUY_FEE_FIXED_LOT_PROFITS_HELD_CASH_QUANTITY_FLOORED_8DP",
+  "actualLiveFillParity" : "MISSING_PROOF_NO_HISTORICAL_TICKER_RECEIPTS_OR_OUTAGE_SEQUENCE",
+  "candidateVariants" : 0,
+  "executionContract" : {
+    "cooldownBasis" : "VIRTUAL_QUEUED_SIGNAL_INCLUDING_LIVE_BLOCKED_SIGNALS",
+    "liveExitBasis" : "CURRENT_PROVIDER_QUOTE_ON_FRESH_CLOSED_HOURLY_EVALUATION",
+    "liveNotionalUsdt" : 30.00,
+    "maximumLiveLots" : 1,
+    "profile" : "DRA_V1_VIRTUAL250_SINGLE30_CURRENT_QUOTE",
+    "referenceExitBasis" : "CLOSED_BAR_TRIGGER_NEXT_OPEN_WITH_ONE_PERCENT_FLOOR",
+    "referencePerformanceIsLivePerformance" : false,
+    "sameEvaluationExitAndEntry" : false,
+    "signalReferenceCapUsdt" : 250.00,
+    "signalSource" : "VIRTUAL_ENTRY_QUEUED"
+  },
+  "inputRows" : 8160,
+  "inputSha256" : "e436a5a2b093365886464dd3e471cc5cd55c54bd2c06ceaa898ac218c45436dd",
+  "limitations" : [ "Already-seen 2020-2024 historical diagnosis, not clean OOS or a return forecast", "No actual latency, outage, provider rejection, partial fill, fee delay, min-size or quantity-step reconstruction", "2019-start runtime replay unavailable: sealed input lacks the required 90-day bootstrap history", "Independent reset per window; annual PnL cannot be added to obtain a continuous strategy result", "Cash benchmark has zero yield; custody and currency risks are outside this USDT comparison" ],
+  "oosOpened" : false,
+  "priceBasis" : "NEXT_HOURLY_OPEN_PROXY_FOR_UNAVAILABLE_EVALUATION_TIME_TICKER",
+  "schema" : "DRA_CURRENT_CONTRACT_HISTORICAL_DIAGNOSTIC_V1",
+  "status" : "REPORTED_NOT_ACTIVATED",
+  "windows" : {
+    "a" : {
+      "bootstrapSuppressedSignals" : 0,
+      "btcBuyHold" : {
+        "cagrPct" : -19.956828833687446,
+        "calmar" : -0.4624498483833886,
+        "dailySharpeRf0" : -0.02453845619204772,
+        "dailySortinoTarget0" : -0.03434234425233503,
+        "endingEquityUsdt" : 27.85029796,
+        "maximumDrawdownPct" : 43.154580,
+        "totalPnlUsdt" : -2.14970204
+      },
+      "buys" : 6,
+      "cash" : {
+        "endingUsdt" : 30.00,
+        "initialUsdt" : 30.00,
+        "maximumDrawdownPct" : 0,
+        "totalPnlUsdt" : 0
+      },
+      "confirmedDailyBarsInsideVirtualCooldown" : 32,
+      "dra" : {
+        "cagrPct" : -36.23884671753985,
+        "calmar" : -1.0609812505478142,
+        "dailySharpeRf0" : -0.784478507554969,
+        "dailySortinoTarget0" : -1.0340198480248308,
+        "endingEquityUsdt" : 25.81306264,
+        "maximumDrawdownPct" : 34.155973,
+        "totalPnlUsdt" : -4.18693736
+      },
+      "endExclusiveUtc" : "2025-08-01T00:00",
+      "exitHandlingDeferredSignals" : 0,
+      "ledgerAndSingleLotChecks" : "PASS",
+      "medianCompletedHoldHours" : 83.0,
+      "openLots" : 1,
+      "p90CompletedHoldHours" : 251.8,
+      "realizedUsdt" : 8.09072421,
+      "sells" : 5,
+      "signalLedger" : [ {
+        "disposition" : "BUY_PROXY_FILLED",
+        "evaluationProxyUtc" : "2025-04-03T00:00",
+        "signalBarUtc" : "2025-04-02T23:00"
+      }, {
+        "disposition" : "BUY_PROXY_FILLED",
+        "evaluationProxyUtc" : "2025-04-12T00:00",
+        "signalBarUtc" : "2025-04-11T23:00"
+      }, {
+        "disposition" : "BUY_PROXY_FILLED",
+        "evaluationProxyUtc" : "2025-04-20T00:00",
+        "signalBarUtc" : "2025-04-19T23:00"
+      }, {
+        "disposition" : "BUY_PROXY_FILLED",
+        "evaluationProxyUtc" : "2025-04-29T00:00",
+        "signalBarUtc" : "2025-04-28T23:00"
+      }, {
+        "disposition" : "BUY_PROXY_FILLED",
+        "evaluationProxyUtc" : "2025-05-08T00:00",
+        "signalBarUtc" : "2025-05-07T23:00"
+      }, {
+        "disposition" : "BLOCKED:DRA_SINGLE_LOT_ALREADY_OPEN",
+        "evaluationProxyUtc" : "2025-05-16T00:00",
+        "signalBarUtc" : "2025-05-15T23:00"
+      }, {
+        "disposition" : "BUY_PROXY_FILLED",
+        "evaluationProxyUtc" : "2025-05-24T00:00",
+        "signalBarUtc" : "2025-05-23T23:00"
+      }, {
+        "disposition" : "BLOCKED:DRA_SINGLE_LOT_ALREADY_OPEN",
+        "evaluationProxyUtc" : "2025-07-05T00:00",
+        "signalBarUtc" : "2025-07-04T23:00"
+      }, {
+        "disposition" : "BLOCKED:DRA_SINGLE_LOT_ALREADY_OPEN",
+        "evaluationProxyUtc" : "2025-07-13T00:00",
+        "signalBarUtc" : "2025-07-12T23:00"
+      } ],
+      "singleLotBlockedSignals" : 3,
+      "startUtc" : "2025-04-01T00:00",
+      "terminalOpenAgeHours" : 1656,
+      "terminalQueuedSignalNotExecutedOutsideWindow" : false,
+      "tradeLedger" : [ {
+        "costUsdt" : 30.00,
+        "entryFillUtc" : "2025-04-03T00:00",
+        "exitFillUtc" : "2025-04-06T11:00",
+        "holdHours" : 83.0,
+        "pnlUsdt" : 1.59542418,
+        "quantity" : 0.00255235,
+        "signalBarUtc" : "2025-04-02T23:00",
+        "status" : "CLOSED"
+      }, {
+        "costUsdt" : 30.00,
+        "entryFillUtc" : "2025-04-12T00:00",
+        "exitFillUtc" : "2025-04-13T02:00",
+        "holdHours" : 26.0,
+        "pnlUsdt" : 1.75580714,
+        "quantity" : 0.00223500,
+        "signalBarUtc" : "2025-04-11T23:00",
+        "status" : "CLOSED"
+      }, {
+        "costUsdt" : 30.00,
+        "entryFillUtc" : "2025-04-20T00:00",
+        "exitFillUtc" : "2025-04-26T01:00",
+        "holdHours" : 145.0,
+        "pnlUsdt" : 1.59412051,
+        "quantity" : 0.00201527,
+        "signalBarUtc" : "2025-04-19T23:00",
+        "status" : "CLOSED"
+      }, {
+        "costUsdt" : 30.00,
+        "entryFillUtc" : "2025-04-29T00:00",
+        "exitFillUtc" : "2025-05-01T03:00",
+        "holdHours" : 51.0,
+        "pnlUsdt" : 1.52612831,
+        "quantity" : 0.00198443,
+        "signalBarUtc" : "2025-04-28T23:00",
+        "status" : "CLOSED"
+      }, {
+        "costUsdt" : 30.00,
+        "entryFillUtc" : "2025-05-08T00:00",
+        "exitFillUtc" : "2025-05-21T11:00",
+        "holdHours" : 323.0,
+        "pnlUsdt" : 1.61924407,
+        "quantity" : 0.00177557,
+        "signalBarUtc" : "2025-05-07T23:00",
+        "status" : "CLOSED"
+      }, {
+        "costUsdt" : 30.00,
+        "entryFillUtc" : "2025-05-24T00:00",
+        "holdHours" : 1656,
+        "pnlUsdt" : -12.27766157,
+        "quantity" : 0.00161542,
+        "signalBarUtc" : "2025-05-23T23:00",
+        "status" : "OPEN_CENSORED_AT_END"
+      } ],
+      "unrealizedUsdt" : -12.27766157,
+      "utilizationPctInitialCapital" : 78.005464,
+      "virtualQueuedSignalsEvaluated" : 9
+    },
+    "b" : {
+      "bootstrapSuppressedSignals" : 0,
+      "btcBuyHold" : {
+        "cagrPct" : -82.94819073341304,
+        "calmar" : -1.2706312886089903,
+        "dailySharpeRf0" : -2.556857504684125,
+        "dailySortinoTarget0" : -3.29946379218169,
+        "endingEquityUsdt" : 16.13983654,
+        "maximumDrawdownPct" : 65.281086,
+        "totalPnlUsdt" : -13.86016346
+      },
+      "buys" : 2,
+      "cash" : {
+        "endingUsdt" : 30.00,
+        "initialUsdt" : 30.00,
+        "maximumDrawdownPct" : 0,
+        "totalPnlUsdt" : 0
+      },
+      "confirmedDailyBarsInsideVirtualCooldown" : 14,
+      "dra" : {
+        "cagrPct" : -2.2055255915260474,
+        "calmar" : -0.11741568764958005,
+        "dailySharpeRf0" : 0.1115534660851161,
+        "dailySortinoTarget0" : 0.15612147510730928,
+        "endingEquityUsdt" : 29.76644407,
+        "maximumDrawdownPct" : 18.783909,
+        "totalPnlUsdt" : -0.23355593
+      },
+      "endExclusiveUtc" : "2025-12-07T00:00",
+      "exitHandlingDeferredSignals" : 0,
+      "ledgerAndSingleLotChecks" : "PASS",
+      "medianCompletedHoldHours" : 626.0,
+      "openLots" : 1,
+      "p90CompletedHoldHours" : 626.0,
+      "realizedUsdt" : 1.55856697,
+      "sells" : 1,
+      "signalLedger" : [ {
+        "disposition" : "BUY_PROXY_FILLED",
+        "evaluationProxyUtc" : "2025-10-26T00:00",
+        "signalBarUtc" : "2025-10-25T23:00"
+      }, {
+        "disposition" : "BLOCKED:DRA_SINGLE_LOT_ALREADY_OPEN",
+        "evaluationProxyUtc" : "2025-11-11T00:00",
+        "signalBarUtc" : "2025-11-10T23:00"
+      }, {
+        "disposition" : "BLOCKED:DRA_SINGLE_LOT_ALREADY_OPEN",
+        "evaluationProxyUtc" : "2025-11-19T00:00",
+        "signalBarUtc" : "2025-11-18T23:00"
+      }, {
+        "disposition" : "BUY_PROXY_FILLED",
+        "evaluationProxyUtc" : "2025-11-27T00:00",
+        "signalBarUtc" : "2025-11-26T23:00"
+      } ],
+      "singleLotBlockedSignals" : 2,
+      "startUtc" : "2025-08-01T00:00",
+      "terminalOpenAgeHours" : 240,
+      "terminalQueuedSignalNotExecutedOutsideWindow" : false,
+      "tradeLedger" : [ {
+        "costUsdt" : 30.00,
+        "entryFillUtc" : "2025-10-26T00:00",
+        "exitFillUtc" : "2025-11-21T02:00",
+        "holdHours" : 626.0,
+        "pnlUsdt" : 1.55856697,
+        "quantity" : 0.00628324,
+        "signalBarUtc" : "2025-10-25T23:00",
+        "status" : "CLOSED"
+      }, {
+        "costUsdt" : 30.00,
+        "entryFillUtc" : "2025-11-27T00:00",
+        "holdHours" : 240,
+        "pnlUsdt" : -1.79212290,
+        "quantity" : 0.00476489,
+        "signalBarUtc" : "2025-11-26T23:00",
+        "status" : "OPEN_CENSORED_AT_END"
+      } ],
+      "unrealizedUsdt" : -1.79212290,
+      "utilizationPctInitialCapital" : 28.190104,
+      "virtualQueuedSignalsEvaluated" : 4
+    }
+  }
+}

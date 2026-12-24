@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 
 use agora_adapters::db::Kline;
+use agora_core::dec::Dec;
 use agora_core::position::Position;
 use agora_lane_dra::{BarReport, LaneEvent, MaintenanceReport};
 use agora_notify::{render, Kind};
@@ -233,8 +234,14 @@ pub(super) async fn okx_account(core: &Core) {
         return;
     }
     let error = match core.account.trading_holdings().await {
-        Ok(_) => {
+        Ok(holdings) => {
             core.account_failures.store(0, Ordering::Relaxed);
+            // `cash` counts what resting orders have frozen; the coins are still there.
+            let held = holdings
+                .into_iter()
+                .find(|holding| holding.ccy.eq_ignore_ascii_case("BTC"))
+                .map_or_else(Dec::zero, |holding| holding.cash);
+            btc_balance(core, &held).await;
             return;
         }
         Err(error) => error.to_string(),
@@ -248,6 +255,67 @@ pub(super) async fn okx_account(core: &Core) {
             render::okx_account_unavailable(failures, &error, Utc::now()),
         );
     }
+}
+
+/// Consecutive shortfalls before anybody is told: a fill being written down while the
+/// balance is read looks like one once.
+const SHORTFALLS: u32 = 2;
+
+/// Every lane sells out of one BTC balance, and so can a person. Lots still waiting for
+/// their order to settle are left out; `stuck_orders` reports those.
+async fn btc_balance(core: &Core, held: &Dec) {
+    let booked = match booked_btc(core).await {
+        Ok(booked) => booked,
+        Err(error) => {
+            tracing::warn!("[Notify] BTC balance check unavailable: {error}");
+            return;
+        }
+    };
+    if held.compare(&booked).is_ge() {
+        core.balance_shortfalls.store(0, Ordering::Relaxed);
+        return;
+    }
+    let shortfalls = core.balance_shortfalls.fetch_add(1, Ordering::Relaxed) + 1;
+    tracing::warn!("[OKX] BTC balance is below the open lots, {shortfalls} times");
+    if shortfalls >= SHORTFALLS {
+        core.alert(
+            Kind::BtcBalanceShort,
+            "btc-balance",
+            render::btc_balance_short(
+                &booked.to_plain_string(),
+                &held.to_plain_string(),
+                Utc::now(),
+            ),
+        );
+    }
+}
+
+/// The BTC of every open lot that was really bought, whichever strategy bought it.
+async fn booked_btc(core: &Core) -> Result<Dec, sqlx::Error> {
+    let lots: Vec<(Option<Vec<u8>>, Vec<u8>)> = sqlx::query_as(
+        "SELECT CAST(filter_reason AS BINARY), CAST(CAST(traded_qty AS CHAR) AS BINARY) \
+         FROM bt_live_signal WHERE symbol = 'BTCUSDT' AND exit_time IS NULL \
+         AND auto_traded = 1 AND traded_qty IS NOT NULL",
+    )
+    .fetch_all(core.store.pool())
+    .await?;
+    let mut booked = Dec::zero();
+    for (reason, quantity) in lots {
+        let reason = reason.map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        let position = Position {
+            filter_reason: reason.as_deref(),
+            auto_traded: Some(true),
+            exited: false,
+        };
+        if position.execution_unresolved() {
+            continue;
+        }
+        let text = String::from_utf8_lossy(&quantity);
+        let quantity = Dec::parse(&text)
+            .ok_or_else(|| sqlx::Error::Decode(format!("traded_qty {text}").into()))?;
+        booked = booked.add(&quantity);
+    }
+    Ok(booked)
 }
 
 /// Owner 509 acts only when the daily bar arrives, so a bar nobody received is a day it

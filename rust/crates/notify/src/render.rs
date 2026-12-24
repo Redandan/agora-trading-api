@@ -177,6 +177,16 @@ pub fn okx_account_unavailable(failures: u32, error: &str, at: DateTime<Utc>) ->
     layout(Kind::OkxAccountUnavailable, "OKX 帳戶讀取失敗", &lines, at)
 }
 
+pub fn btc_balance_short(booked: &str, held: &str, at: DateTime<Utc>) -> String {
+    let lines = [
+        format!("帳上未平倉：{booked} BTC"),
+        format!("OKX 交易帳戶：{held} BTC"),
+        "影響：出場時可能賣不出去".into(),
+        "處置：確認是否有人工賣出、劃轉到資金帳戶或理財，並核對帳本".into(),
+    ];
+    layout(Kind::BtcBalanceShort, "BTC 餘額少於帳上持倉", &lines, at)
+}
+
 /// `MarketDataTelegramAlertFormatter.wsStopped`, word for word.
 pub fn stream_stopped(provider: &str, symbol: &str, interval: &str, reason: &str) -> String {
     let display = match provider {

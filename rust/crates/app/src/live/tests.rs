@@ -907,6 +907,45 @@ async fn an_account_that_cannot_be_read_is_reported_after_three_tries() {
     live.shutdown().await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs AGORA_TEST_MYSQL"]
+async fn less_btc_than_the_open_lots_is_reported_the_second_time() {
+    let env = Env::new("balance").await;
+    let live = env.start().await.unwrap();
+    let count = || {
+        let kinds = env.kinds();
+        kinds
+            .iter()
+            .filter(|k| **k == Kind::BtcBalanceShort)
+            .count()
+    };
+    let lot = |day: u32, reason: &str, traded: u8, quantity: &str| {
+        format!(
+            "INSERT INTO bt_live_signal (strategy_id, symbol, interval_code, bar_open_time, \
+             created_at, entry_price, score, nn_output, notified_at, auto_traded, traded_qty, \
+             filter_reason) VALUES (485, 'BTCUSDT', '1d', '2026-01-{day:02}', NOW(6), 100000, 0, \
+             0, NOW(6), {traded}, {quantity}, '{reason}')"
+        )
+    };
+    let owned = "LOCAL_TRADINGVIEW_BTC_BASE:TV509:OPEN:CL=a";
+    env.sql(&lot(1, owned, 1, "0.001")).await;
+    // Neither of these is BTC the account should be holding yet, or at all.
+    let pending = "LOCAL_TRADINGVIEW_BTC_BASE:TV509:SELL_PENDING:CL=x";
+    env.sql(&lot(2, pending, 1, "0.5")).await;
+    env.sql(&lot(3, "filtered", 0, "0.5")).await;
+    env.fake.state().btc_available = Dec::lit("0.001");
+    live.core.maintain().await;
+    live.core.maintain().await;
+    assert_eq!(count(), 0);
+    env.fake.state().btc_available = Dec::lit("0.0009");
+    live.core.maintain().await;
+    assert_eq!(count(), 0);
+    live.core.maintain().await;
+    assert_eq!(count(), 1);
+    assert!(env.fake.state().posts.is_empty());
+    live.shutdown().await;
+}
+
 #[test]
 fn only_actionable_trade_messages_get_the_java_footer() {
     let sell = "【BTC 賣出成交｜509 策略】\n平台：OKX 現貨";

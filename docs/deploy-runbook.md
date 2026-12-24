@@ -32,7 +32,7 @@ sudo systemctl restart agora-trading-rust.service
 
 重啟後驗證：
 
-- `curl -s http://127.0.0.1:8084/api/actuator/health/execution` 回 200（拿到交易鎖、行情串流正常）。
+- `curl -s http://127.0.0.1:8084/api/actuator/health/execution` 回 200（拿到交易鎖、行情串流正常）。服務只聽 `127.0.0.1`，對外只經反向代理。
 - 外部網址的 health 與 MCP 可用。
 - log 沒有連續的 WebSocket 重連或 OKX 簽章錯誤。
 - 下一個整點後 `md_kline` 多出一根 `okx` 1h，`bt_decision_audit` 多出 `BTC_DRA_RUNTIME`。
@@ -61,6 +61,7 @@ sudo systemctl restart agora-trading-rust.service
 | `ORDER_BLOCKED` | 509 買進或出場被擋、DRA 出場前檢查失敗、取不到現價 | 6 小時（509 每根日線最多一則） |
 | `LIMIT_REACHED` | 509 達到曝險上限 | 7 天 |
 | `OKX_ACCOUNT_UNAVAILABLE` | OKX 私有唯讀查詢每 10 分鐘一次，連續 3 次失敗（緊急，`TRADING_NOTIFY_MUTE` 不會靜音） | 6 小時 |
+| `BTC_BALANCE_SHORT` | OKX 交易帳戶的 BTC 少於帳上未平倉合計，連續 2 次（每 10 分鐘一次；緊急，`TRADING_NOTIFY_MUTE` 不會靜音） | 6 小時 |
 
 `health/execution` 不看 OKX 帳戶：金鑰失效時重啟沒有用，回 503 只會讓監看腳本報「服務可能停了」、讓部署驗證失敗。查詢只證明能讀，不證明有下單權限。
 

@@ -6,8 +6,6 @@ The service is the Rust workspace in `rust/`, run in production by systemd
 `cc8141220c4ccdabcf1d8f3bb0714ba4b4700da5`.
 
 - Operate, update and roll back with `docs/deploy-runbook.md`.
-- Never start the retained Java jar or remove `.rust-active` on the server while
-  Rust is enabled: both would order with the same OKX key.
 
 Read these files before non-trivial analysis or edits:
 

@@ -12,10 +12,9 @@
 | 環境變數檔 | `/home/ubuntu/.env.trading.rust`（`chmod 600`；範本是 repo 的 `.env.trading.rust.example`） |
 | 服務 | `agora-trading-rust.service`，port `8084`，`/api` 前綴 |
 | 程式 log | checkout 的 `run/live-*.log` |
-| 舊 Java checkout（回退用，不要 `git pull`） | `/home/ubuntu/agora-trading-api`，內有 `.rust-active` |
-| 舊 Java env 與 jar（回退用） | `/home/ubuntu/.env.trading.secrets.disabled`、`/home/ubuntu/java-rollback/` |
+| 前一版執行檔 | `/home/ubuntu/rust-rollback/` |
 
-Rust 沿用 Java 的 OKX key。所以 **Java 不可和 Rust 同時執行**。`run.sh start live` 會比對兩邊的 key：相同時要求 `REUSE_JAVA_OKX_KEY=yes`（寫在 unit 的 `Environment=`，寫進 env 檔無效）和舊 checkout 的 `.rust-active`，並要讀得到舊 env 檔。移除舊 env 檔或改用新 key 前，要先改 `scripts/rust/run.sh`。
+OKX key 寫在 env 檔。同一把 key 同時只能有一個會下單的程序。
 
 ## 2. 更新版本
 
@@ -51,7 +50,7 @@ sudo systemctl restart agora-trading-rust.service
 | `watch.sh`、`notify.sh` | `/home/ubuntu/agora-trading-ops/` | 查 `health/execution`，連續 2 次失敗告警，每 6 小時重複，恢復時通知 |
 
 - 看狀態：`systemctl status agora-trading-rust.service`、`journalctl -u agora-trading-rust.service`。
-- `run.sh stop live` 是正常結束，systemd 不會立刻重啟，但服務仍是 enabled：重開機或 `systemctl restart` 會讓它回來。要停用見第 6 節步驟 1。
+- `run.sh stop live` 是正常結束，systemd 不會立刻重啟，但服務仍是 enabled：重開機或 `systemctl restart` 會讓它回來。要停用用 `sudo systemctl disable --now agora-trading-watch.timer agora-trading-rust.service`。
 - 放棄重啟後，修好原因再 `sudo systemctl reset-failed agora-trading-rust.service && sudo systemctl start agora-trading-rust.service`。
 - nginx 路由：`TRADING_PORT=8084 bash scripts/install_nginx_path.sh`（在 checkout 根目錄執行；只改 `/api/trading/` 與 MCP 路由，改壞會自己還原）。
 
@@ -103,44 +102,23 @@ TRADING_RUNTIME_EVIDENCE_ENABLED=true
 3. `bash scripts/rust/build.sh`。
 4. `bash scripts/rust/ops/install.sh`，使用者確認後 `sudo systemctl enable --now agora-trading-rust.service agora-trading-watch.timer`。
 
-注意：`run.sh start live` 假設舊 Java env 檔還在（第 1 節），全新機器要先改它。
-
 資料庫結構：服務不做 migration。`rust/schema/agora_market.sql` 是由 Java 時代建出的資料表結構，只給測試用；日後要改表，需另外授權，並同步更新這個檔案。
 
-## 6. 回退到 Java
+## 6. 回到前一版
 
 觸發條件（任一）：重複下單、成交沒有入帳、DRA 狀態還原失敗、行情停止超過兩根 bar、任何解釋不了的下單行為。
 
-repo 已沒有 Java。回退用正式機保留的 jar；要重新編譯時，最後一個含 Java 原始碼的 commit 是 `cc8141220c4ccdabcf1d8f3bb0714ba4b4700da5`。Java 沒有 2026-12-24 之後在 Rust 做的修正，見 [behavior-differences-from-java.md](behavior-differences-from-java.md)。
-
-1. 停掉並停用 Rust，再確認：
+1. 先停掉並停用服務，再確認：
    ```bash
    sudo systemctl disable --now agora-trading-watch.timer agora-trading-rust.service
-   systemctl is-active agora-trading-rust.service agora-trading-watch.timer     # 都不可是 active
-   systemctl is-enabled agora-trading-rust.service agora-trading-watch.timer    # 都要是 disabled
    cd /home/ubuntu/agora-trading-api-rust && bash scripts/rust/run.sh status    # live not running
    ```
-   只跑 `run.sh stop live` 不夠。`status` 仍顯示 live running（手動啟動的）時，再跑 `run.sh stop live`。**沒確認停掉前不可啟 Java**。停不掉時，**使用者**在 OKX 停用這把 key，兩邊都會無法下單。
-2. 唯讀檢查未完成訂單：`ENV_FILE=/home/ubuntu/.env.trading.rust bash scripts/rust/cutover_check.sh`。有未完成訂單時，先照第 7 節到 OKX 查清楚並處理完，**不可**直接啟 Java。
-3. 把 Java 的 env 檔和 jar 移回：
-   ```bash
-   mv /home/ubuntu/.env.trading.secrets.disabled /home/ubuntu/.env.trading.secrets
-   mkdir -p /home/ubuntu/agora-trading-api/target
-   mv /home/ubuntu/java-rollback/agora-trading-api-1.0-SNAPSHOT.jar /home/ubuntu/agora-trading-api/target/
-   ```
-4. 若步驟 1 停用過 key：**使用者**先讓它恢復能交易。
-5. 啟動舊 jar：
-   ```bash
-   cd /home/ubuntu/agora-trading-api && rm .rust-active
-   . /home/ubuntu/agora-trading-api-rust/scripts/rust/env.sh
-   load_env_file /home/ubuntu/.env.trading.secrets
-   mkdir -p logs/runs
-   PORT=8084 nohup java -Xms512m -Xmx2g -Duser.timezone=UTC -Dapp.git.commit="$(cat app.commit)" \
-     -jar target/agora-trading-api-1.0-SNAPSHOT.jar > "logs/runs/java-rollback-$(date -u +%Y%m%dT%H%M%SZ).log" 2>&1 &
-   ```
-6. 確認 health 與 `bt_decision_audit` 恢復寫入。nginx 已指向 8084。
+   停不掉時，**使用者**在 OKX 停用這把 key。
+2. 唯讀檢查未完成訂單：`bash scripts/rust/check_orders.sh`。有未完成訂單時，先照第 7 節到 OKX 查清楚並處理完。
+3. 切回上一個正常的 commit 並編譯（`git checkout <commit> && bash scripts/rust/build.sh`），或把 `/home/ubuntu/rust-rollback/` 裡對應的執行檔放回 `rust/target/release/agora-trading-api`，checkout 同一個 commit。
+4. `sudo systemctl enable --now agora-trading-rust.service agora-trading-watch.timer`，確認 health 與 `bt_decision_audit` 恢復寫入。
 
-回退的前提是 Java 讀得懂 Rust 寫的資料。本機驗過，正式資料上沒驗過；上面的手動啟動指令沒有在正式機實跑過。
+2026-12-24 移除 Java 前的版本，啟動腳本需要舊 Java 檔案，那些檔案刪除後不能直接啟動。
 
 ## 7. 卡住的訂單（`訂單結果未確認，需人工處理`）
 

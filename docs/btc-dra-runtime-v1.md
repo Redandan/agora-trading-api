@@ -1,5 +1,9 @@
 # BTC DRA Runtime V1
 
+> Test runs, class names and `mvn` commands quoted below belong to the Java
+> implementation removed after `cc814122`. The contract applies to the Rust
+> service.
+
 ## Status
 
 `BTC_DAILY_REVERSAL_ACCUMULATION_V1@v1`, abbreviated `DRA`, means

@@ -1,71 +1,65 @@
-# Trading Deployment Runbook
+# Trading 部署與操作手冊
 
-> **This runbook deploys the Java service, which is no longer in production.**
-> Since 2026-12-23 16:33 UTC production runs the Rust service under systemd; see
-> [rust-cutover-runbook.md](rust-cutover-runbook.md). Use this file only as part
-> of a rollback, after the Rust service is disabled (section 4 there). The
-> owner 509 and DRA limits below still describe the authorized configuration.
+正式機自 2026-12-23 16:33 UTC 起執行 `rust/` 的服務，由 systemd 管理。Java 原始碼已從 repo 移除。
 
-## Scope
+本手冊不授權任何動作：部署、重啟、改設定、下單、送 Telegram、改資料庫都要使用者另外同意。
 
-This runbook covers deployment of the standalone Trading service and the
-explicitly authorized owner 509 plus DRA LIVE configurations below. It does not authorize
-manual/test orders, OCO/Grid mutations, fund movement, Earn actions, database
-migrations, or unrelated production data changes.
+## 1. 正式機配置
 
-Use `split-acceptance-status.md` for the current deployed handoff and
-`current-design-debt-and-next-actions.md` for current maintenance priorities.
-Historical commands in Git history or `SPLIT_PROGRESS.md` are not deployment
-instructions.
+| 項目 | 位置 |
+|---|---|
+| 程式 checkout | `/home/ubuntu/agora-trading-api-rust` |
+| 環境變數檔 | `/home/ubuntu/.env.trading.rust`（`chmod 600`；範本是 repo 的 `.env.trading.rust.example`） |
+| 服務 | `agora-trading-rust.service`，port `8084`，`/api` 前綴 |
+| 程式 log | checkout 的 `run/live-*.log` |
+| 舊 Java checkout（回退用，不要 `git pull`） | `/home/ubuntu/agora-trading-api`，內有 `.rust-active` |
+| 舊 Java env 與 jar（回退用） | `/home/ubuntu/.env.trading.secrets.disabled`、`/home/ubuntu/java-rollback/` |
 
-The automated test tree and non-deployment scripts were intentionally removed
-during the strategy-first simplification. Historical documents may still name
-retired scripts; those names are not runnable instructions.
+Rust 沿用 Java 的 OKX key。所以 **Java 不可和 Rust 同時執行**。`run.sh start live` 會比對兩邊的 key：相同時要求 `REUSE_JAVA_OKX_KEY=yes`（寫在 unit 的 `Environment=`，寫進 env 檔無效）和舊 checkout 的 `.rust-active`，並要讀得到舊 env 檔。移除舊 env 檔或改用新 key 前，要先改 `scripts/rust/run.sh`。
 
-## Required server state
+## 2. 更新版本
 
-Default application directory:
+需使用者同意。整點過後 10 到 50 分之間做，避開 UTC 00:00（台北 08:00）的日線收盤；錯過收盤的那根 bar 不會被交易。
 
 ```bash
-/home/ubuntu/agora-trading-api
+cd /home/ubuntu/agora-trading-api-rust && git fetch && git checkout <要上線的 commit>
+bash scripts/rust/build.sh
+sudo systemctl restart agora-trading-rust.service
 ```
 
-Default secrets file:
+- `build.sh` 只接受 aarch64，先跑 `agora-core` 的數值測試再編譯，不改服務。
+- 不要用 `run.sh start live` 手動啟動，systemd 不會接管它。
+- `scripts/rust/ops/` 有改時再跑一次 `bash scripts/rust/ops/install.sh`（只複製檔案並檢查，不啟用、不啟動）。
 
-```bash
-/home/ubuntu/.env.trading.secrets
-```
+重啟後驗證：
 
-Required deployment values include:
+- `curl -s http://127.0.0.1:8084/api/actuator/health/execution` 回 200（拿到交易鎖、行情串流正常）。
+- 外部網址的 health 與 MCP 可用。
+- log 沒有連續的 WebSocket 重連或 OKX 簽章錯誤。
+- 下一個整點後 `md_kline` 多出一根 `okx` 1h，`bt_decision_audit` 多出 `BTC_DRA_RUNTIME`。
+- 下一個 00:00 UTC 後有 509 的 `SIGNAL_EVAL`。
 
-```bash
-AGORA_MARKET_BASE_URL=https://agoramarketapi.purrtechllc.com
-AGORA_MARKET_INTERNAL_API_KEY=<configured internal key>
-AGORA_MARKET_INTERNAL_TIMEOUT_MS=3000
-TRADING_MCP_KEY=<configured MCP key>
-SPRING_DATASOURCE_URL=jdbc:mysql://<host>:3306/agora_market
-SPRING_DATASOURCE_USERNAME=<configured user>
-SPRING_DATASOURCE_PASSWORD=<configured password>
-SPRING_JPA_HIBERNATE_DDL_AUTO=validate
-SPRING_FLYWAY_ENABLED=true
-SPRING_FLYWAY_TABLE=trading_flyway_schema_history
-SPRING_FLYWAY_BASELINE_ON_MIGRATE=true
-SPRING_FLYWAY_BASELINE_VERSION=1
-PORT=8084
-```
+要只讀不下單地試跑新版本：`bash scripts/rust/run.sh start off`（port `8093`，不下單、不訂閱、不寫 DB、不送訊息），看完 `bash scripts/rust/run.sh stop off`。
 
-Use `.env.trading.secrets.example` as the complete key inventory. Never commit
-the real secrets file.
+## 3. 日常操作
 
-`TRADING_MCP_KEY` supplies the Trading MCP Bearer credential used by both the
-DEV and OPS compatibility properties. Trading has no Guardian key,
-External-AI session key, or Telegram approval state. Server-local and dedicated
-public MCP checks must send this Bearer key; unknown and unannotated tools fail
-closed.
+| repo `scripts/rust/ops/` | 正式機位置 | 作用 |
+|---|---|---|
+| `agora-trading-rust.service` | `/etc/systemd/system/` | 開機啟動；失敗後 30 秒重啟，15 分鐘內最多 5 次 |
+| `agora-trading-failed.service` | 同上 | 放棄重啟時送 Telegram |
+| `agora-trading-watch.timer`、`.service` | 同上 | 每 5 分鐘跑 `watch.sh` |
+| `watch.sh`、`notify.sh` | `/home/ubuntu/agora-trading-ops/` | 查 `health/execution`，連續 2 次失敗告警，每 6 小時重複，恢復時通知 |
 
-## Owner 509 LIVE deployment contract
+- 看狀態：`systemctl status agora-trading-rust.service`、`journalctl -u agora-trading-rust.service`。
+- `run.sh stop live` 是正常結束，systemd 不會立刻重啟，但服務仍是 enabled：重開機或 `systemctl restart` 會讓它回來。要停用見第 6 節步驟 1。
+- 放棄重啟後，修好原因再 `sudo systemctl reset-failed agora-trading-rust.service && sudo systemctl start agora-trading-rust.service`。
+- nginx 路由：`TRADING_PORT=8084 bash scripts/install_nginx_path.sh`（在 checkout 根目錄執行；只改 `/api/trading/` 與 MCP 路由，改壞會自己還原）。
 
-The owner authorized this bounded LIVE configuration:
+## 4. 授權的實盤設定
+
+以下是使用者授權過的上限，不是預設值。改任何一項都要重新授權。
+
+Owner 509（2026-07-25 授權）：
 
 ```bash
 TRADINGVIEW_LOCAL_ENABLED=true
@@ -81,28 +75,9 @@ TRADINGVIEW_LOCAL_LIVE_MAX_SIGNAL_AGE_MINUTES=15
 TRADING_OKX_ENABLED=true
 ```
 
-Owner 509 sends at most one aggregated buy for a genuine current Binance daily
-bar and never replays historical/catch-up signals. It may aggregate eligible
-509 lots into one profit-only sell. Every provider submission has a durable
-reservation and OKX client order ID; an ambiguous result is alerted and never
-blindly retried. OKX Native Spot Grid remains independently configured and its
-BTC is outside owner 509 inventory.
+每根日線最多一筆合併買單，不補做歷史訊號；每次送單都先寫持久化保留與 OKX `clOrdId`。OKX 原生現貨網格另外設定，它的 BTC 不屬於 509。
 
-Market-data startup has one global switch and a provider safety allowlist:
-
-```bash
-MARKET_WS_AUTO_SUBSCRIBE_ENABLED=true
-MARKET_WS_AUTO_SUBSCRIBE_PROVIDERS=binance,okx
-```
-
-Donchian remains a research lane:
-
-```bash
-TRADING_BTC_DONCHIAN_SHADOW_MODE=OFF
-```
-
-DRA defaults to `OFF`. The owner authorized this exact bounded LIVE canary on
-2026-07-26:
+DRA（2026-07-26 授權的單筆 canary）：
 
 ```bash
 TRADING_BTC_DRA_MODE=LIVE
@@ -110,229 +85,107 @@ TRADING_BTC_DRA_RISK_MODE=AGGRESSIVE
 TRADING_BTC_DRA_LIVE_NOTIONAL_USDT=30.00
 TRADING_BTC_DRA_MAX_LIVE_EXPOSURE_USDT=30.00
 TRADING_BTC_DRA_LIVE_MAX_SIGNAL_AGE_MINUTES=15
+TRADING_RUNTIME_EVIDENCE_ENABLED=true
 ```
 
-DRA's risk-mode extension defaults to AGGRESSIVE (30 USDT new buys), preserving
-the previously authorized LIVE allocation. Explicit CONSERVATIVE selects
-15 USDT for new buys. Leave both existing notional/cap settings at 30.00.
-Omitting the new key also resolves to AGGRESSIVE for existing deployments;
-blank/unknown values fail preflight/startup. Mode selection never changes an
-existing lot, the virtual cooldown, or the profit-only exit. Read the effective
-mode and new-buy amount from `getStrategyRuntimeCatalog`; verification checks
-both against the environment selection. No automatic risk sell or stop loss
-is added. Owner 509's configuration is independent.
+`AGGRESSIVE` 新買 30 USDT，`CONSERVATIVE` 新買 15 USDT；切換不改既有部位、冷卻或只停利出場的規則。`TRADING_RUNTIME_EVIDENCE_ENABLED` 不是 `true` 時 DRA 什麼都不做。不授權第二筆、250 USDT 曝險、測試單、OCO、網格、資金移動。
 
-DRA permits one actual OKX spot lot, uses no leverage, and sells only its own
-recorded BTC after the profit-only exit condition. It does not authorize a
-second lot, 250 USDT live exposure, test/manual orders, OCO, Grid, fund
-movement, or Telegram sends.
+行情與通知：
 
-When enabled, the runtime catalog—not database `enabled` rows or environment
-item lists—selects exact streams. Owner 509 uses Binance `BTCUSDT@1d`;
-Donchian and DRA use the same deduplicated OKX `BTCUSDT@1h` requirement only
-while their respective switches allow evaluation. There is no startup warm-up,
-database-change resubscription, or dual-provider divergence setting.
+- `MARKET_WS_AUTO_SUBSCRIBE_ENABLED=true`、`MARKET_WS_AUTO_SUBSCRIBE_PROVIDERS=binance,okx`。
+- `META_CONTROL_HOURLY_ORCHESTRATOR_ENABLED=true` 才會補小時線缺口。
+- Telegram 要明確設 `TRADING_NOTIFY_CHANNEL=TELEGRAM`。掛單建議推播另受 `TRADING_BTC_ORDER_ADVICE_NOTIFICATIONS_ENABLED` 控制（正式機 2026-10-07 起關閉）。
 
-## Retained scripts
+## 5. 從空機器安裝
 
-The 2026-10-06 repair adds no environment setting, schema migration, timer or
-manual order. Verify `DRA_OWNED_QUANTITY_V1`, account risk schema V2 and its
-explicit equity valuation basis. Existing DRA quantity repair runs on the
-retained receipt clock only with fresh matching BUY proof and no SELL attempt;
-acceptance must verify its quantity audit, unchanged provider fills/cost and
-no duplicate correction. Binance reconnect warnings require a later recovery
-of the same stream and remain subject to a count limit.
+1. 安裝 Rust 1.94.1、`gcc`。
+2. `git clone` 到 `/home/ubuntu/agora-trading-api-rust`，建立 env 檔。
+3. `bash scripts/rust/build.sh`。
+4. `bash scripts/rust/ops/install.sh`，使用者確認後 `sudo systemctl enable --now agora-trading-rust.service agora-trading-watch.timer`。
 
-The 2026-10-03 execution repair adds no environment setting or schema migration.
-The existing ten-minute OCO maintenance callback first invokes DRA receipt-only
-reconciliation, even when OCO polling or DRA entry is disabled. It cannot submit
-an order. The verifier requires `DRA_PROFIT_EXIT_IOC_V1`, independent receipt
-maintenance and the fresh account risk snapshot. Verify the current profile,
-existing positions and pending receipts after deployment; never send a test
-order to prove the exit adapter. The account risk view explicitly excludes Earn;
-reported bot equity is already included, while bot lifecycle PnL is not proved.
+注意：`run.sh start live` 假設舊 Java env 檔還在（第 1 節），全新機器要先改它。
 
-| File | Purpose |
-|---|---|
-| `deploy.sh` | Server-side blue/green deployment and health-gated switch |
-| `scripts/deploy_ssh.ps1` | Durable Windows-to-server deployment wrapper |
-| `scripts/bootstrap_server.sh` | Clone/update the server worktree and inspect prerequisites |
-| `scripts/preflight_server.sh` | Validate environment, dependencies, ports, and script syntax |
-| `scripts/install_nginx_path.sh` | Install Trading nginx routes |
-| `scripts/rewrite_nginx_trading_routes.awk` | Deterministically rewrite Trading nginx locations |
-| `scripts/verify_server.sh` | Verify deployed process, health, routes, metadata, and optional schema comparison |
-| `scripts/verify_server_ssh.ps1` | Run the server verifier from Windows |
-| `scripts/check_server_runtime_log.sh` | Fail on material runtime errors and operation-like logs |
-| `scripts/schema_baseline_compare_server.sh` | Read-only source-to-database table comparison |
-| `scripts/schema_baseline_entity_table_parser.pl` | Parse entity table ownership for schema comparison |
-| `scripts/validate_env_template.ps1` | Validate the checked-in environment template |
+資料庫結構：服務不做 migration。`rust/schema/agora_market.sql` 是由 Java 時代建出的資料表結構，只給測試用；日後要改表，需另外授權，並同步更新這個檔案。
 
-No other script is part of the supported deployment workflow.
+## 6. 回退到 Java
 
-## Local build
+觸發條件（任一）：重複下單、成交沒有入帳、DRA 狀態還原失敗、行情停止超過兩根 bar、任何解釋不了的下單行為。
 
-### BTC order advice release
+repo 已沒有 Java。回退用正式機保留的 jar；要重新編譯時，最後一個含 Java 原始碼的 commit 是 `cc8141220c4ccdabcf1d8f3bb0714ba4b4700da5`。Java 沒有 2026-12-24 之後在 Rust 做的修正，見 [behavior-differences-from-java.md](behavior-differences-from-java.md)。
 
-The V1 advice addition has no schema migration and no order execution. Existing
-LIVE/OCO/Grid settings and the ten-tool MCP registry stay unchanged. Read
-`btc-order-advice-v1.md` before enabling its separate monitor or Telegram push.
-Both new enablement settings default to false. Verify the existing internal
-`/analysis` response and new `/btc-order-advice` response with the internal API
-key; invalid keys must return 401. Verify that the state file is writable by the
-service user and survives blue/green deployments. A missing/invalid quote,
-pending execution or inconsistent inventory must invalidate actionable advice.
-Do not place a test order to verify this feature. Compare the report against
-fresh provider inputs and preserve `UNPROVEN` performance status even when
-functional checks pass. Enable Telegram only for the explicitly selected
-configured destination; successful API return and actual Telegram acknowledgement
-are separate acceptance facts.
+1. 停掉並停用 Rust，再確認：
+   ```bash
+   sudo systemctl disable --now agora-trading-watch.timer agora-trading-rust.service
+   systemctl is-active agora-trading-rust.service agora-trading-watch.timer     # 都不可是 active
+   systemctl is-enabled agora-trading-rust.service agora-trading-watch.timer    # 都要是 disabled
+   cd /home/ubuntu/agora-trading-api-rust && bash scripts/rust/run.sh status    # live not running
+   ```
+   只跑 `run.sh stop live` 不夠。`status` 仍顯示 live running（手動啟動的）時，再跑 `run.sh stop live`。**沒確認停掉前不可啟 Java**。停不掉時，**使用者**在 OKX 停用這把 key，兩邊都會無法下單。
+2. 唯讀檢查未完成訂單：`ENV_FILE=/home/ubuntu/.env.trading.rust bash scripts/rust/cutover_check.sh`。有未完成訂單時，先照第 7 節到 OKX 查清楚並處理完，**不可**直接啟 Java。
+3. 把 Java 的 env 檔和 jar 移回：
+   ```bash
+   mv /home/ubuntu/.env.trading.secrets.disabled /home/ubuntu/.env.trading.secrets
+   mkdir -p /home/ubuntu/agora-trading-api/target
+   mv /home/ubuntu/java-rollback/agora-trading-api-1.0-SNAPSHOT.jar /home/ubuntu/agora-trading-api/target/
+   ```
+4. 若步驟 1 停用過 key：**使用者**先讓它恢復能交易。
+5. 啟動舊 jar：
+   ```bash
+   cd /home/ubuntu/agora-trading-api && rm .rust-active
+   . /home/ubuntu/agora-trading-api-rust/scripts/rust/env.sh
+   load_env_file /home/ubuntu/.env.trading.secrets
+   mkdir -p logs/runs
+   PORT=8084 nohup java -Xms512m -Xmx2g -Duser.timezone=UTC -Dapp.git.commit="$(cat app.commit)" \
+     -jar target/agora-trading-api-1.0-SNAPSHOT.jar > "logs/runs/java-rollback-$(date -u +%Y%m%dT%H%M%SZ).log" 2>&1 &
+   ```
+6. 確認 health 與 `bt_decision_audit` 恢復寫入。nginx 已指向 8084。
 
-The broad historical test tree remains intentionally removed. The narrow
-bootstrap and execution-attempt LIVE-contract suite is retained:
+回退的前提是 Java 讀得懂 Rust 寫的資料。本機驗過，正式資料上沒驗過；上面的手動啟動指令沒有在正式機實跑過。
 
-```powershell
-mvn test
+## 7. 卡住的訂單（`訂單結果未確認，需人工處理`）
+
+觸發：部位列停在 `BUY_RESERVED`、`SELL_RESERVED`、`BUY_SUBMISSION_UNCONFIRMED`，或 DRA 的嘗試停在 `SUBMITTING`、`SUBMISSION_UNKNOWN`、`PROVIDER_ACCEPTED`。啟動 15 秒後和之後每 10 分鐘檢查一次，同一列每 6 小時提醒一次。那個策略在解除前不會下新單。**不要重送訂單。**
+
+1. 記下告警裡的部位列 id 和 `clOrdId`。
+2. 到 OKX 用 `clOrdId` 查訂單歷史、成交明細（fills）和帳單，並核對 BTC、USDT 餘額。
+   OKX 文件寫明：未成交就撤銷的訂單在訂單歷史裡只保留 2 小時。所以「查不到」**不能**單獨證明沒有成交；要成交明細、帳單和餘額都沒有變動才算。
+3. 有任何成交（含部分成交）：不要用下面的 SQL。只要 OKX 還查得到這張單，下一根 K 線或下一次維護會自己入帳；查不到時保留現狀，帶著成交明細另外處理入帳。
+4. 確定沒有成交時才解除。先停服務，改完再啟動；每條 `UPDATE` 都必須剛好影響預期的列數，否則 `ROLLBACK`。下面的 `<CL>` 換成 `clOrdId`，`<LOT>` 換成部位列 id。
+
+```sql
+-- 509 買單：關掉這筆保留（1 列）
+UPDATE bt_live_signal SET exit_time = UTC_TIMESTAMP(6), exit_reason = 'TV509_BUY_CANCELED_UNFILLED',
+  filter_reason = 'LOCAL_TRADINGVIEW_BTC_BASE:TV509:BUY_REJECTED:CL=<CL>:ORDER=MANUAL'
+ WHERE exit_time IS NULL AND filter_reason LIKE 'LOCAL_TRADINGVIEW_BTC_BASE:TV509:BUY_RESERVED:V=2:CL=<CL>:%';
+
+-- 509 賣單：同一張賣單的所有部位還原成持倉（列數 = 標記裡的 N=）
+UPDATE bt_live_signal SET filter_reason = 'LOCAL_TRADINGVIEW_BTC_BASE:TV509:OPEN:CL=<CL>:ORDER=MANUAL'
+ WHERE exit_time IS NULL AND filter_reason LIKE 'LOCAL_TRADINGVIEW_BTC_BASE:TV509:SELL_RESERVED:V=2:CL=<CL>:%';
+
+-- DRA 買單或賣單：嘗試改成拒絕（1 列）
+UPDATE bt_spot_execution_attempt SET state = 'REJECTED', fee_reconciliation_status = 'NOT_APPLICABLE',
+  reconciled_at = UTC_TIMESTAMP(6), last_reconciliation_error = 'MANUAL_NOT_PLACED',
+  version = version + 1, updated_at = UTC_TIMESTAMP(6)
+ WHERE client_order_id = '<CL>' AND state IN ('SUBMITTING', 'SUBMISSION_UNKNOWN');
+
+-- 只有 DRA 買單才需要再關掉部位列（1 列）；DRA 賣單的部位列維持持倉，不要改
+UPDATE bt_live_signal SET exit_time = UTC_TIMESTAMP(6), exit_reason = 'DRA_BUY_REJECTED',
+  filter_reason = 'LOCAL_TRADINGVIEW_BTC_BASE:DRA_V1:BUY_REJECTED:CL=<CL>'
+ WHERE id = <LOT> AND exit_time IS NULL;
 ```
 
-Then compile and package the complete application:
+DRA 嘗試停在 `RESERVED` 表示還沒送出，下一根日線會自己過期，不用處理。`PROVIDER_ACCEPTED` 表示交易所收過這張單，不適用上面的 SQL，保留現狀另外處理。
 
-```powershell
-mvn -DskipTests package
+## 8. 賣不掉的零頭（`DRA 零頭部位，需人工處理`）
+
+DRA 部位剩下的數量低於 OKX 最小下單量時，不會賣出，也會擋住之後的買進。程式不會自己關掉它。
+
+`DRA 手續費未確認` 的告警是另一種：訂單已成交但手續費超過 30 分鐘沒有回條，出場會被擋住。維護每 10 分鐘會重查；一直沒有回來就帶著成交明細另外處理，不要套用上面的 SQL。
+
+確定要放棄這筆零頭時（BTC 留在帳戶，不再由 DRA 管理）：停服務，執行下面這條，必須剛好 1 列，再啟動。
+
+```sql
+UPDATE bt_live_signal SET exit_time = UTC_TIMESTAMP(6), exit_reason = 'DRA_DUST_CLOSED_MANUAL',
+  filter_reason = REPLACE(REPLACE(filter_reason, ':OPEN_PARTIAL:', ':CLOSED:'), ':OPEN:', ':CLOSED:')
+ WHERE id = <LOT> AND exit_time IS NULL AND strategy_id = -10001;
 ```
-
-Before the next Java change to order submission, fill/fee reconciliation,
-position ownership, client-order idempotency, or strategy state, extend the
-narrow LIVE-contract tests listed in
-`current-design-debt-and-next-actions.md`. Do not restore the deleted generic
-AI/backtest test infrastructure.
-
-Before changing a retained shell script:
-
-```bash
-bash -n deploy.sh scripts/*.sh
-```
-
-Before changing a retained PowerShell script, parse it without executing it:
-
-```powershell
-$errors = $null
-[void][System.Management.Automation.Language.Parser]::ParseFile(
-    (Resolve-Path .\scripts\deploy_ssh.ps1),
-    [ref]$null,
-    [ref]$errors
-)
-$errors
-```
-
-## Bootstrap
-
-On the server:
-
-```bash
-bash scripts/bootstrap_server.sh
-```
-
-Bootstrap checks the repository, Java, Maven, AgoraMarket health, secrets-file
-presence, and nginx route presence. Warnings do not authorize continuing when
-the later preflight fails.
-
-## Deploy
-
-From Windows:
-
-```powershell
-.\scripts\deploy_ssh.ps1
-```
-
-Or from the server checkout:
-
-```bash
-bash deploy.sh
-```
-
-`deploy.sh` performs a blue/green deployment, waits on the HTTP actuator health
-endpoint, updates nginx only after the new instance is healthy, records deploy
-metadata, and invokes server verification. After SIGTERM, deployment waits up
-to 60 seconds for the old process to exit before strict post-drain verification.
-Timeout preserves old PID metadata and requires inspection, not a blind second
-deployment. The checkout update is fast-forward-only and preserves dirty files
-and local commits. Do not bypass a failed preflight or
-health gate merely to complete a deployment.
-
-The deployment captures the commit before compilation, refuses a changed HEAD
-during the build, and passes `-Dapp.git.commit=<built commit>` to the JVM. MCP
-captures that metadata at startup rather than reading the current checkout.
-`scripts/verify_server.sh` requires MCP's runtime commit to match `app.commit`.
-For launches outside this deployment path, provide verified build metadata;
-missing metadata is reported as `unknown`, never inferred from a checkout.
-
-## Verify
-
-From Windows:
-
-```powershell
-.\scripts\verify_server_ssh.ps1
-```
-
-Include the read-only schema comparison when schema ownership or entity mapping
-changed:
-
-```powershell
-.\scripts\verify_server_ssh.ps1 -SchemaCompare
-```
-
-From the server:
-
-```bash
-bash scripts/verify_server.sh
-```
-
-The default nginx file is `/etc/nginx/sites-enabled/agoramarketapi`, matching
-`deploy.sh`. Set `NGINX_CONF` or `NGINX_CONF_GLOB` explicitly for another layout;
-unreadable unrelated virtual-host files are not evidence of missing Trading
-routes. A docs/tooling-only checkout update may differ from `app.commit`; the
-verifier checks the exact diff and refuses runtime drift.
-
-Server verification is evidence of deployment and runtime reachability. It is
-not evidence that a strategy is profitable and does not authorize live
-execution.
-
-## Nginx installation
-
-Only when initially installing or repairing the Trading route:
-
-```bash
-sudo bash scripts/install_nginx_path.sh
-```
-
-The dedicated Trading MCP route must remain authenticated. The shared-host
-legacy Trading MCP route must remain blocked.
-
-## Schema boundary
-
-Normal deploys do not invent, drop, or clean tables. A checked-in forward-only
-Flyway migration may run only when that exact migration is explicitly
-authorized as part of the release. The optional compare is read-only:
-
-```bash
-RUN_SCHEMA_BASELINE_COMPARE=1 bash scripts/verify_server.sh
-```
-
-Do not run Flyway baseline regeneration, table cleanup, or a migration merely
-because comparison reports shared marketplace tables. Extra marketplace tables
-are expected while Trading and AgoraMarket share `agora_market`.
-
-The explicitly authorized 2026-07-30 release applied
-`V4__spot_execution_attempt.sql`. It created
-`bt_spot_execution_attempt` with zero initial rows and did not backfill
-existing DRA position `263`.
-
-## Failure handling
-
-- If compile fails, do not deploy.
-- If preflight fails, correct the environment or dependency; do not bypass it.
-- If the new instance fails health, do not switch nginx.
-- If server verification fails after a switch, preserve logs and deployment
-  metadata before deciding whether to redeploy a known prior revision.
-- A running process alone is not proof of correct orders, Grid health, or
-  strategy performance.

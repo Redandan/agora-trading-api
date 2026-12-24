@@ -5,6 +5,10 @@ new natural observations and genuine future trades are separate evidence gates.
 Current runtime is `43355e9b`, the native-Grid diagnostic follow-up at 14:07 UTC.
 This document is not a profitability or scaling decision.
 
+
+> Deployment commits and test runs below refer to the retired Java service; the
+> report is ported to Rust (`rust/crates/app/src/report/performance.rs`).
+
 ## Scope and authority
 
 The change adds evidence for the existing DRA one-lot 30 USDT canary and

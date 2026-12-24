@@ -4,3 +4,4 @@
 docs/tradingview/*.csv text eol=lf
 rust/fixtures/** text eol=lf
 scripts/rust/ops/* text eol=lf
+rust/schema/*.sql text eol=lf

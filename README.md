@@ -33,66 +33,49 @@ Strategy-driven BTC-USDT spot trading service.
   tool whitelist. The retired Guardian and cross-JVM Telegram approval paths
   are not part of this service.
 
-## Build and local run
+## Layout
 
-The automated test tree and non-deployment verification scripts were removed
-as part of the strategy-first simplification.
+- `rust/` — the service (Rust 1.94.1). Crates: `core` (pure strategy and money
+  logic), `adapters`, `trade` (the only crate that can order), `lane-509`,
+  `lane-dra`, `notify`, `app` (binary `agora-trading-api`), `shadow`.
+- `rust/fixtures/` — recorded behavior of the retired Java implementation that
+  `cargo test` must reproduce.
+- `rust/schema/` — table structure used by the database tests.
+- `scripts/rust/` — build, run, pre-checks and systemd units for the server.
+- `scripts/install_nginx_path.sh` — nginx route installation.
 
-Compile and package:
+## Build and test
 
-```powershell
-mvn -DskipTests package
-```
-
-Run locally against an explicitly configured environment:
-
-```powershell
-mvn spring-boot:run
-```
-
-Health endpoint:
-
-```text
-http://localhost:8084/api/actuator/health
-```
-
-## Deployment
-
-The retained deployment entry points are:
-
-- `deploy.sh` — server-side blue/green deployment.
-- `scripts/deploy_ssh.ps1` — invoke deployment from Windows.
-- `scripts/bootstrap_server.sh` — initialize or refresh the server checkout.
-- `scripts/preflight_server.sh` — fail-closed server and environment checks.
-- `scripts/install_nginx_path.sh` and
-  `scripts/rewrite_nginx_trading_routes.awk` — nginx route installation.
-- `scripts/verify_server.sh` and `scripts/verify_server_ssh.ps1` — post-deploy
-  server verification.
-- `scripts/check_server_runtime_log.sh` — runtime error classification.
-- `scripts/schema_baseline_compare_server.sh` and
-  `scripts/schema_baseline_entity_table_parser.pl` — read-only schema
-  comparison.
-- `scripts/validate_env_template.ps1` — deployment environment validation.
-
-From Windows:
+In `rust/`:
 
 ```powershell
-.\scripts\deploy_ssh.ps1
-.\scripts\verify_server_ssh.ps1 -SchemaCompare
+cargo test --locked --workspace
 ```
 
-From the server:
+The database scenario tests need a local throwaway MySQL (they refuse any other
+host and drop databases named `agora_t_*`):
 
-```bash
-bash deploy.sh
-bash scripts/verify_server.sh
+```powershell
+$env:AGORA_TEST_MYSQL = "mysql://root@127.0.0.1:33917"; cargo test --locked --workspace -- --include-ignored --skip stored_dra_states
 ```
 
-See `docs/deploy-runbook.md` for required environment and safety boundaries.
+`stored_dra_states` checks exported production data and is skipped without it.
+
+## Run locally
+
+Configuration comes from environment variables; see `.env.trading.rust.example`.
+`TRADING_EXECUTION` defaults to `off`: read-only, no market subscription, no
+database writes, no orders.
+
+```powershell
+cargo run --release -p agora-app
+```
+
+Health endpoint: `http://localhost:8084/api/actuator/health`
 
 ## Safety
 
-- Local compilation does not prove production currentness.
+- Local builds do not prove what production is running.
 - Do not enable live strategies, place orders, change Grid, move funds, run
   migrations, or mutate production configuration without explicit
   authorization.
@@ -101,17 +84,14 @@ See `docs/deploy-runbook.md` for required environment and safety boundaries.
 - The shared `agora_market` database may contain marketplace tables; this
   service must not delete them.
 
-## Current documents
+## Documents
 
 - `SERVICE_BOUNDARY.md`
+- `docs/deploy-runbook.md`
+- `docs/behavior-differences-from-java.md`
 - `docs/strategy-driven-minimal-runtime.md`
 - `docs/score-buy-auto-exit-v2.md`
 - `docs/btc-dra-runtime-v1.md`
+- `docs/btc-order-advice-v1.md`
+- `docs/forward-spot-performance-v1.md`
 - `docs/current-design-debt-and-next-actions.md`
-- `docs/split-acceptance-status.md`
-- `docs/deploy-runbook.md`
-
-`docs/split-acceptance-status.md` is the concise current production handoff.
-The cleanup chronology remains in Git and `SPLIT_PROGRESS.md`; superseded
-AI/ML, TQS/Autopilot, Guardian, live-readiness, MEI, and pre-simplification
-proposal documents were removed from the working tree.

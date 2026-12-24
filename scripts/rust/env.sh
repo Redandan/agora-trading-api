@@ -1,4 +1,4 @@
-# Sourced by the other scripts here. Loads an env file the way deploy.sh does: plain
+# Sourced by the other scripts here. Loads an env file of plain
 # KEY=VALUE lines, never evaluated by the shell.
 load_env_file() {
   local line key value

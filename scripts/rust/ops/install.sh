@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run on the server as ubuntu (it calls sudo). Copies the ops files into place and checks
-# them. Enables and starts nothing; see docs/rust-cutover-runbook.md, section 3.
+# them. Enables and starts nothing; see docs/deploy-runbook.md, section 5.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 O=/home/ubuntu/agora-trading-ops

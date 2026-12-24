@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Read-only checks before replacing Java: SELECT statements and environment variable
+# Read-only checks for unfinished orders, used before a rollback to Java: SELECT statements and environment variable
 # names. No value from the env file is printed. Exit 1 when something blocks the switch.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"

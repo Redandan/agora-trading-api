@@ -1,17 +1,13 @@
 # agora-trading-api Codex Guidance
 
 This repository is production-sensitive and owns the split Trading runtime.
-## Current production (since 2026-12-23 16:33 UTC)
+The service is the Rust workspace in `rust/`, run in production by systemd
+(`scripts/rust/ops/`). The Java implementation was removed; its last commit is
+`cc8141220c4ccdabcf1d8f3bb0714ba4b4700da5`.
 
-Production runs the **Rust** service in `rust/`, managed by systemd
-(`scripts/rust/ops/`), not the Java application. It was cut over at `c3818aed`
-with the Java OKX key. The Java code stays in the repository for rollback only.
-
-- Operate, update and roll back with `docs/rust-cutover-runbook.md`.
-- Do not start Java, run `deploy.sh`/`deploy_ssh.ps1`, or remove `.rust-active`
-  while Rust is enabled: both would order with the same key.
-- A Java change does not reach production. Behavior changes belong in `rust/`.
-- Do not judge the Rust service with `scripts/verify_server.sh`.
+- Operate, update and roll back with `docs/deploy-runbook.md`.
+- Never start the retained Java jar or remove `.rust-active` on the server while
+  Rust is enabled: both would order with the same OKX key.
 
 Read these files before non-trivial analysis or edits:
 
@@ -19,7 +15,8 @@ Read these files before non-trivial analysis or edits:
   rules.
 - `docs/strategy-driven-minimal-runtime.md` for the active strategy-first
   runtime contract.
-- `docs/deploy-runbook.md` for the retained deployment workflow.
+- `docs/behavior-differences-from-java.md` for inherited limitations.
+- `docs/deploy-runbook.md` for deployment, authorized limits and incidents.
 
 Default workflow:
 
@@ -27,21 +24,21 @@ Default workflow:
 2. Classify production, trading strategy, OCO/grid, order, fund, Earn, MCP
    write, scheduler, and database risk before editing.
 3. Keep unrelated local or server-side changes intact.
-4. The automated test tree and non-deployment verification scripts were
-   intentionally removed during the strategy-first simplification. For Java
-   or config changes, compile with `mvn -DskipTests package`.
-5. For deployment-script changes, syntax-check the retained scripts and review
-   their exact dependency closure before deploying.
+4. For code changes, in `rust/`: `cargo fmt --all -- --check`,
+   `cargo clippy --locked --workspace --all-targets`, and
+   `cargo test --locked --workspace`. Database scenario tests are ignored by
+   default; run them with `-- --include-ignored` and `AGORA_TEST_MYSQL` pointing
+   at a local throwaway MySQL (see README).
+5. For script changes, run `bash -n` on the changed script.
 6. For docs-only changes, `git diff --check` is normally enough.
-7. Deploy and run `scripts/verify_server.sh` only when runtime/API behavior changed
-   and the requested scope permits it.
+7. Deploy only when runtime behavior changed and the requested scope permits it.
 
 Standing boundaries:
 
 - Do not import AgoraMarketAPI marketplace entities, repositories, controllers,
   or service implementations.
 - Keep marketplace access behind explicit internal-client SDK or HTTP DTO
-  contracts. The current required internal API is AgoraMarket exchange rates.
+  contracts. The service currently calls no marketplace API.
 - Do not add shared marketplace login/user/profile dependencies unless a future
   product requirement explicitly authorizes a DTO-only design.
 - Do not run DB migrations, baseline regeneration, extra-table cleanup, or table

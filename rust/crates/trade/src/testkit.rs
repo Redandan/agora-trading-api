@@ -330,14 +330,18 @@ impl FakeOkx {
     }
 }
 
-/// The local MySQL that holds the schema Java generated, as database `agora_market`.
+/// Table structure only, dumped from the database the retired Java service generated.
+/// A new table or column must be added to this file by hand.
+const SCHEMA: &str = include_str!("../../../schema/agora_market.sql");
+
+/// The local MySQL the database tests run against.
 fn server() -> String {
     std::env::var("AGORA_TEST_MYSQL").expect(
         "set AGORA_TEST_MYSQL to the local test server, for example mysql://root@127.0.0.1:33917",
     )
 }
 
-/// An empty copy of every table, in its own database. `name` must be unique per test.
+/// Every table, empty, in its own database. `name` must be unique per test.
 pub async fn fresh_database(name: &str) -> Store {
     let server = server();
     assert!(
@@ -353,7 +357,7 @@ pub async fn fresh_database(name: &str) -> Store {
         "test name must be a short identifier"
     );
     let user = "root";
-    let admin = Store::connect(&format!("{server}/agora_market"), user, "", 1).expect("admin");
+    let admin = Store::connect(&format!("{server}/mysql"), user, "", 1).expect("admin");
     let mut connection = admin.pool().acquire().await.expect("test MySQL");
     connection
         .execute(sqlx::raw_sql(&format!(
@@ -361,20 +365,14 @@ pub async fn fresh_database(name: &str) -> Store {
         )))
         .await
         .expect("create test database");
-    let tables: Vec<String> = sqlx::query_scalar(
-        "SELECT CAST(table_name AS CHAR) FROM information_schema.tables \
-         WHERE table_schema = 'agora_market'",
-    )
-    .fetch_all(&mut *connection)
-    .await
-    .expect("list tables");
-    for table in tables {
-        connection
-            .execute(sqlx::raw_sql(&format!(
-                "CREATE TABLE {database}.{table} LIKE agora_market.{table}"
-            )))
-            .await
-            .expect("copy table");
-    }
+    connection
+        .execute(sqlx::raw_sql(&format!("USE {database}")))
+        .await
+        .expect("use test database");
+    connection
+        .execute(sqlx::raw_sql(SCHEMA))
+        .await
+        .expect("create tables");
+    drop(connection.detach());
     Store::connect(&format!("{server}/{database}"), user, "", 8).expect("test store")
 }

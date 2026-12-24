@@ -1,0 +1,133 @@
+{
+  "schema_version" : "JAVA_DRA_RESEARCH_PARITY_V1",
+  "status" : "JAVA_PARITY_REJECT",
+  "authorization" : "RESEARCH_ONLY_NOT_SHADOW_PAPER_OR_LIVE",
+  "engine" : "com.agora.service.trading.BtcDraShadowEngine",
+  "policy" : "BTC_DAILY_REVERSAL_ACCUMULATION_V1",
+  "input" : {
+    "first_open_time" : "2025-01-01T00:00:00",
+    "file_name" : "fixture.tsv",
+    "rows" : 8160,
+    "last_close_time" : "2025-12-07T00:00:00",
+    "sha256" : "5c5b4fc3bd50ff7b417964a02d43f4a16cfe8dc102a5ccb9db3fcd1b1f0d9acf"
+  },
+  "windows" : {
+    "design" : {
+      "start" : "2025-04-01T00:00:00",
+      "end_exclusive" : "2025-08-01T00:00:00",
+      "checkpoint" : {
+        "realizedUsdt" : "11.13645154",
+        "unrealizedUsdt" : "-19.21256124",
+        "totalPnlUsdt" : "-8.07610970",
+        "maxDrawdownPct" : "7.303898",
+        "medianHoldHours" : 124.0,
+        "p90HoldHours" : 265.4,
+        "buyCount" : 9,
+        "sellCount" : 7,
+        "openLots" : 2,
+        "blockedEntries" : 0,
+        "avgUtilizationPct" : "12.668033",
+        "turnoverUsdt" : "221.13645154"
+      },
+      "expected_checkpoint" : {
+        "realizedUsdt" : "169.89846767",
+        "unrealizedUsdt" : "-79.12049441",
+        "totalPnlUsdt" : "90.77797326",
+        "maxDrawdownPct" : "29.530448",
+        "medianHoldHours" : 126.0,
+        "p90HoldHours" : 1818.6,
+        "buyCount" : 100,
+        "sellCount" : 95,
+        "openLots" : 5,
+        "blockedEntries" : 3,
+        "avgUtilizationPct" : "34.364819",
+        "turnoverUsdt" : "3019.89846767"
+      },
+      "checkpoint_parity" : false,
+      "event_counts" : {
+        "DRA_ARM_EXPIRED" : 1,
+        "DRA_ARMED" : 11,
+        "VIRTUAL_EXIT_DEFERRED" : 1,
+        "VIRTUAL_EXIT_QUEUED" : 8,
+        "VIRTUAL_BUY_FILL" : 9,
+        "VIRTUAL_SELL_FILL" : 7,
+        "VIRTUAL_ENTRY_QUEUED" : 9
+      },
+      "event_ledger_sha256" : "137b036693bb7803c1767f661b27fc60ed72c231f5e5bc0fe770d344e8b2f37c",
+      "runtime_state_sha256" : "b65d566863e61704ef4f2f1ab3513b7a127f940f766b04bef1e224eb8873d0d2",
+      "open_lots" : [ {
+        "lotId" : "DRA-V1-2025-05-23T23:00",
+        "signalBarOpenTime" : "2025-05-23T23:00:00",
+        "buyFillBarOpenTime" : "2025-05-24T00:00:00",
+        "grossBuyNotionalUsdt" : 30.00,
+        "buyFillPrice" : 18552.40943294,
+        "quantity" : 0.001615423598,
+        "entryReason" : "dailyDecision=true momentum24h=0.00202310 close=18543.13786401 dailyEma20=16771.38474591 dailyEma20FiveDaysAgo=16063.10181652 closeAboveEma=true emaRisingFiveDays=true",
+        "exitQueuedAtBarOpenTime" : null
+      }, {
+        "lotId" : "DRA-V1-2025-07-12T23:00",
+        "signalBarOpenTime" : "2025-07-12T23:00:00",
+        "buyFillBarOpenTime" : "2025-07-13T00:00:00",
+        "grossBuyNotionalUsdt" : 30.00,
+        "buyFillPrice" : 14255.01596981,
+        "quantity" : 0.002102417848,
+        "entryReason" : "dailyDecision=true momentum24h=0.00768869 close=14247.89202380 dailyEma20=13823.66816155 dailyEma20FiveDaysAgo=13620.44577696 closeAboveEma=true emaRisingFiveDays=true",
+        "exitQueuedAtBarOpenTime" : null
+      } ]
+    },
+    "validation" : {
+      "start" : "2025-08-01T00:00:00",
+      "end_exclusive" : "2025-12-07T00:00:00",
+      "checkpoint" : {
+        "realizedUsdt" : "4.70346361",
+        "unrealizedUsdt" : "-1.79207067",
+        "totalPnlUsdt" : "2.91139294",
+        "maxDrawdownPct" : "2.288759",
+        "medianHoldHours" : 56.0,
+        "p90HoldHours" : 512.0,
+        "buyCount" : 4,
+        "sellCount" : 3,
+        "openLots" : 1,
+        "blockedEntries" : 0,
+        "avgUtilizationPct" : "3.730469",
+        "turnoverUsdt" : "94.70346361"
+      },
+      "expected_checkpoint" : {
+        "realizedUsdt" : "89.41118307",
+        "unrealizedUsdt" : "-3.20820121",
+        "totalPnlUsdt" : "86.20298186",
+        "maxDrawdownPct" : "7.121498",
+        "medianHoldHours" : 182.5,
+        "p90HoldHours" : 1418.3,
+        "buyCount" : 51,
+        "sellCount" : 50,
+        "openLots" : 1,
+        "blockedEntries" : 0,
+        "avgUtilizationPct" : "21.632695",
+        "turnoverUsdt" : "1589.41118307"
+      },
+      "checkpoint_parity" : false,
+      "event_counts" : {
+        "VIRTUAL_BUY_FILL" : 4,
+        "DRA_ARM_EXPIRED" : 2,
+        "DRA_ARMED" : 7,
+        "VIRTUAL_SELL_FILL" : 3,
+        "VIRTUAL_EXIT_QUEUED" : 3,
+        "VIRTUAL_ENTRY_QUEUED" : 4
+      },
+      "event_ledger_sha256" : "1ab02db8cccf17928d52b52303dda77bb0afbdb7e64a27db8315eccf1154cccd",
+      "runtime_state_sha256" : "21cc29a0b041af26602567a660d4472aa60a8a64c21e61feed51916ae68219bf",
+      "open_lots" : [ {
+        "lotId" : "DRA-V1-2025-11-26T23:00",
+        "signalBarOpenTime" : "2025-11-26T23:00:00",
+        "buyFillBarOpenTime" : "2025-11-27T00:00:00",
+        "grossBuyNotionalUsdt" : 30.00,
+        "buyFillPrice" : 6289.74530227,
+        "quantity" : 0.004764898824,
+        "entryReason" : "dailyDecision=true momentum24h=0.02527577 close=6286.60200127 dailyEma20=5197.79988787 dailyEma20FiveDaysAgo=4701.76427564 closeAboveEma=true emaRisingFiveDays=true",
+        "exitQueuedAtBarOpenTime" : null
+      } ]
+    }
+  },
+  "phase_b_required" : [ "cross_language_event_hash", "cross_language_fill_and_lot_hash", "cross_language_economic_state_hash", "representative_complex_overlay_parity" ]
+}

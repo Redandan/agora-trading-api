@@ -4,17 +4,15 @@ This repo is the trading service extracted from `AgoraMarketAPI`.
 
 ## Owns
 
-- Versioned strategy catalog and fail-closed runtime strategy registry, owner
-  509 LIVE execution, archived owner 508/V1 evidence, PAPER accounting,
-  archived strategy inventory, Donchian SHADOW evidence, the default-OFF DRA
-  switch with an explicitly authorized 30 USDT single-lot LIVE canary, spot
-  OCO reconciliation, read-only OKX-native
-  Grid monitoring, and the minimal trading MCP surface.
-- Market data ingestion used by trading decisions. The versioned runtime
-  catalog owns exact provider/symbol/interval subscriptions; database strategy
-  `enabled` flags are research inventory and cannot start a stream.
+- Versioned strategy catalog, owner 509 LIVE execution, archived owner 508/V1
+  evidence, the DRA lane with its 30 USDT single-lot LIVE canary, execution
+  attempt and fill reconciliation, read-only OKX-native Grid monitoring, and the
+  minimal read-only trading MCP surface.
+- Market data ingestion used by trading decisions. The runtime catalog owns
+  exact provider/symbol/interval subscriptions; database strategy `enabled`
+  flags are research inventory and cannot start a stream.
 - Trading execution-safety notifications and operator diagnostics.
-- Trading database schema. Marketplace entities must not be read through shared JPA repositories.
+- Trading database tables. The service runs no migrations.
 
 ## Does Not Own
 
@@ -30,26 +28,11 @@ Allowed dependency shapes:
 
 - A small internal-client SDK jar published by `AgoraMarketAPI`.
 - HTTP calls through SDK DTOs.
-- Local fallback implementation for development or degraded mode.
 - AgoraMarketAPI may call Trading's read-only internal report endpoints as the Telegram command gateway; it must not import Trading classes.
 
 Direct database reads against the marketplace database are not allowed after the split.
 
-## First Internal API
-
-The first required internal API is exchange rates:
-
-- `GET /api/internal/exchange-rates/usdt`
-- `GET /api/internal/exchange-rates/usdt/{currency}`
-
-The response DTO should match the current `ExchangeRateInfo` shape:
-
-- `fromCurrency`
-- `toCurrency`
-- `rate`
-- `symbol`
-- `currencyName`
-- `lastUpdated`
+The service currently calls no AgoraMarketAPI endpoint.
 
 ## Identity Boundary
 
@@ -83,25 +66,16 @@ contracts in trading.
 
 ## Cleanup Boundary
 
-Marketplace leftovers should be removed or replaced locally, not turned into
-internal APIs. The automated local regression script was removed during the
-strategy-first simplification, so changes touching these areas require direct
-source review. Forbidden categories include:
+Marketplace leftovers are not turned into internal APIs. If a later trading
+feature really needs a marketplace capability, add a trading-owned model or an
+explicit HTTP DTO contract.
 
-- Flutter/AppVersion deployment, search logging, customer issue, address, image audit, and product-classification residue.
-- OAuth2, WalletConnect/Web3 login, AuthService/AuthCode/2FA, JWT/member login, and marketplace account DTO residue.
-- WebPush, chat/realtime, commerce order/cart/delivery/logistics, marketplace wallet enum, PWA/slot analytics, staking, and transaction DTO residue.
-
-If a later trading feature really needs one of these capabilities, add a trading-owned model/service or an explicit SDK/HTTP DTO contract. Do not re-import marketplace entities, repositories, controllers, or service implementations.
-
-Cleanup must preserve owner 509 LIVE semantics, archived owner 508/V1 evidence,
-Donchian SHADOW evidence, exact catalog market streams, the isolated DRA
-single-lot canary, mechanical OCO execution safety, read-only provider Grid
-monitoring, outbound critical notifications, and deployment verification. The
-completed cleanup chronology remains in `SPLIT_PROGRESS.md` and Git history.
+Changes must preserve owner 509 LIVE semantics, archived owner 508/V1
+evidence, exact catalog market streams, the isolated DRA single-lot canary,
+read-only provider Grid monitoring and outbound critical notifications.
 
 Current maintenance debt and the scaling gate are defined in
-`docs/current-design-debt-and-next-actions.md`. Deleted or retired AI/ML,
-TQS/Autopilot, Guardian, generic strategy-risk, and strategy-specific
-orchestration paths are historical designs. Do not restore them without a new
-versioned requirement and causal performance evidence.
+`docs/current-design-debt-and-next-actions.md`. Retired AI/ML, TQS/Autopilot,
+Guardian, generic strategy-risk and strategy-specific orchestration paths are
+historical designs. Do not restore them without a new versioned requirement and
+causal performance evidence.

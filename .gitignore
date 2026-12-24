@@ -11,5 +11,5 @@ app.commit
 .env
 .env.*
 !.env.example
-!.env.trading.secrets.example
+!.env.trading.rust.example
 /run/

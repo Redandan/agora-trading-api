@@ -1,5 +1,7 @@
 # Score Buy Auto Exit V2
 
+> "Current Java" below means the implementation removed after `cc814122`.
+
 ## Decision
 
 `TV_BTC_DAILY_SCORE_BUY_AUTO_EXIT_V2`, owner alias `509`, keeps

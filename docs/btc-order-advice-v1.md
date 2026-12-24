@@ -98,8 +98,7 @@ strategy configuration, automatic order or fund movement is part of V1.
 Verify fee/rounding arithmetic, position isolation, complete data, pending-order
 review, no double use of sale proceeds, material revision/invalidation, restart
 and delivery failure behavior, authenticated endpoints and no write-capable
-exchange calls. Package Java with `mvn -DskipTests package` and run the narrow
-new contract tests. Example outputs must identify synthetic versus live inputs.
+exchange calls. Run the Rust tests. Example outputs must identify synthetic versus live inputs.
 
 Performance is not accepted by a passing software test. Future assessment must
 compare total BTC/USDT value against the same starting holdings kept unchanged,

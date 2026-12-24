@@ -1,0 +1,68 @@
+{
+  "schema_version" : "JAVA_DRA_ECONOMIC_LEDGER_V2",
+  "status" : "JAVA_LEDGER_BASELINE_REJECT",
+  "authorization" : "RESEARCH_ONLY_NOT_SHADOW_PAPER_OR_LIVE",
+  "input_rows" : 8160,
+  "input_sha256" : "5c5b4fc3bd50ff7b417964a02d43f4a16cfe8dc102a5ccb9db3fcd1b1f0d9acf",
+  "engine" : "com.agora.service.trading.BtcDraShadowEngine",
+  "policy" : "BTC_DAILY_REVERSAL_ACCUMULATION_V1",
+  "windows" : {
+    "design" : {
+      "checkpoint" : [ "11.13645154", "-19.21256124", "-8.07610970", "7.303898", 124.0, 265.4, 9, 7, 2, 0, "12.668033", "221.13645154" ],
+      "checkpoint_parity" : false,
+      "event_counts" : {
+        "VIRTUAL_EXIT_QUEUED" : 8,
+        "VIRTUAL_BUY_FILL" : 9,
+        "VIRTUAL_SELL_FILL" : 7,
+        "VIRTUAL_ENTRY_QUEUED" : 9,
+        "DRA_ARM_EXPIRED" : 1,
+        "DRA_ARMED" : 11,
+        "VIRTUAL_EXIT_DEFERRED" : 1
+      },
+      "events" : {
+        "rows" : 46,
+        "sha256" : "4298bc2286cbcf602cc4a0881abb1ea550600dde9e7b498845196c5de3e8857f"
+      },
+      "fills" : {
+        "rows" : 16,
+        "sha256" : "d00cb438b23f16e528483c369814d38ab6aed43231b86bf633db968e6a5cbfc1"
+      },
+      "states" : {
+        "rows" : 2928,
+        "sha256" : "7c092354f6d831ab66fdf754a9a80c9fa335745fee68d39a7de92b777df70da5"
+      },
+      "terminal_lots" : {
+        "rows" : 2,
+        "sha256" : "4cd90c2e3d95ee41d70e4faf1e0a369de9ee02dc4e3fa50f813f0df2db6d5509"
+      }
+    },
+    "validation" : {
+      "checkpoint" : [ "4.70346361", "-1.79207067", "2.91139294", "2.288759", 56.0, 512.0, 4, 3, 1, 0, "3.730469", "94.70346361" ],
+      "checkpoint_parity" : false,
+      "event_counts" : {
+        "VIRTUAL_EXIT_QUEUED" : 3,
+        "VIRTUAL_ENTRY_QUEUED" : 4,
+        "VIRTUAL_BUY_FILL" : 4,
+        "DRA_ARM_EXPIRED" : 2,
+        "DRA_ARMED" : 7,
+        "VIRTUAL_SELL_FILL" : 3
+      },
+      "events" : {
+        "rows" : 23,
+        "sha256" : "1113f5477c7188f480fc4fbe6f78673166f2afcca575cf4d10fc6acb70b7180d"
+      },
+      "fills" : {
+        "rows" : 7,
+        "sha256" : "cc0d5330e595de0ec55d8626f8b0e7683a74972e8ec272827eb228b98a335507"
+      },
+      "states" : {
+        "rows" : 3072,
+        "sha256" : "2318fafae9acaff894bfffcea97fec0aff64cf5f37243e3cceebc107c682188d"
+      },
+      "terminal_lots" : {
+        "rows" : 1,
+        "sha256" : "1a1caaedde63f811e78ed7435eb4329168cf79f3fe3d66a36533290fa272f086"
+      }
+    }
+  }
+}

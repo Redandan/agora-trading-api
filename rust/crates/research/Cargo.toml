@@ -1,0 +1,12 @@
+[package]
+name = "agora-research"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Offline research tools. No database, network or order dependency.
+[dependencies]
+agora-core = { path = "../core" }
+serde_json = { version = "1", features = ["arbitrary_precision"] }
+sha2 = "0.10"
+chrono = { version = "0.4", default-features = false, features = ["alloc"] }

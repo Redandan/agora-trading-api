@@ -122,7 +122,7 @@ pub fn stranded_lot(lot: i64, quantity: &str, at: DateTime<Utc>) -> String {
         format!("部位列：{lot}"),
         format!("剩餘數量：{quantity} BTC（低於交易所最小下單量）"),
         "影響：DRA 不會賣出它，也不會再買進".into(),
-        "處置：見切換手冊「賣不掉的零頭」".into(),
+        "處置：見部署手冊「賣不掉的零頭」".into(),
     ];
     layout(Kind::OrderStuck, "DRA 零頭部位，需人工處理", &lines, at)
 }
@@ -142,7 +142,7 @@ pub fn order_stuck(owner: &str, lot: i64, client_order_id: &str, at: DateTime<Ut
         format!("部位列：{lot}"),
         format!("clOrdId：{client_order_id}"),
         "影響：此策略暫停新的買進（與出場），直到解除".into(),
-        "處置：先到 OKX 用 clOrdId 查清楚，不要重送；步驟見切換手冊「卡住的訂單」".into(),
+        "處置：先到 OKX 用 clOrdId 查清楚，不要重送；步驟見部署手冊「卡住的訂單」".into(),
     ];
     layout(Kind::OrderStuck, "訂單結果未確認，需人工處理", &lines, at)
 }

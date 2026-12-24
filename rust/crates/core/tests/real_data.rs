@@ -1,5 +1,5 @@
 //! Checks the DRA states production Java stored, from an export made by
-//! `scripts/rust/export_prod.sh`. `PARITY_REAL_DIR` names the export, outside the repo.
+//! The export script was removed with Java (see git history). `PARITY_REAL_DIR` names the export, outside the repo.
 
 use std::collections::BTreeMap;
 use std::path::Path;

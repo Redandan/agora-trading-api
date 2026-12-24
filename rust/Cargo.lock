@@ -99,6 +99,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "agora-research"
+version = "0.1.0"
+dependencies = [
+ "agora-core",
+ "chrono",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "agora-shadow"
 version = "0.1.0"
 dependencies = [

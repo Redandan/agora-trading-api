@@ -115,10 +115,10 @@ TRADING_RUNTIME_EVIDENCE_ENABLED=true
    ```
    停不掉時，**使用者**在 OKX 停用這把 key。
 2. 唯讀檢查未完成訂單：`bash scripts/rust/check_orders.sh`。有未完成訂單時，先照第 7 節到 OKX 查清楚並處理完。
-3. 切回上一個正常的 commit 並編譯（`git checkout <commit> && bash scripts/rust/build.sh`），或把 `/home/ubuntu/rust-rollback/` 裡對應的執行檔放回 `rust/target/release/agora-trading-api`，checkout 同一個 commit。
+3. 換回上一版執行檔，**checkout 和腳本保持現在的版本**：`cp /home/ubuntu/rust-rollback/agora-trading-api.<commit> rust/target/release/agora-trading-api`。要重新編譯舊版時，另開目錄 clone、checkout 該 commit 後 `bash scripts/rust/build.sh`，只把執行檔複製過來。啟動訊息裡的 commit 會是 checkout 的，不是執行檔的。
 4. `sudo systemctl enable --now agora-trading-rust.service agora-trading-watch.timer`，確認 health 與 `bt_decision_audit` 恢復寫入。
 
-2026-12-24 移除 Java 前的版本，啟動腳本需要舊 Java 檔案，那些檔案刪除後不能直接啟動。
+不要在服務目錄 checkout 舊 commit：2026-12-24 之前的啟動腳本需要已經刪除的 Java 檔案，會啟動失敗。
 
 ## 7. 卡住的訂單（`訂單結果未確認，需人工處理`）
 

@@ -92,6 +92,7 @@ pub struct Core {
     /// Signed reads only; orders go through the lanes' brokers.
     account: Okx,
     account_failures: AtomicU32,
+    balance_shortfalls: AtomicU32,
     /// Where newly inserted bars wait for their lanes, one queue per series.
     queues: HashMap<Series, mpsc::UnboundedSender<ClosedBar>>,
     /// Held for reading by work that may place an order.
@@ -491,6 +492,7 @@ pub async fn start(settings: Settings, alerts: Alerts) -> Result<Live, String> {
         alerts,
         account,
         account_failures: AtomicU32::new(0),
+        balance_shortfalls: AtomicU32::new(0),
         queues,
         working: RwLock::new(()),
         streams_down: Arc::default(),

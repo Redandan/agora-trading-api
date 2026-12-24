@@ -45,10 +45,12 @@ pub enum Kind {
     LimitReached,
     /// Signed OKX reads keep failing, so no order could be sent either.
     OkxAccountUnavailable,
+    /// The exchange holds less BTC than the open lots add up to.
+    BtcBalanceShort,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 18] = [
+    pub const ALL: [Kind; 19] = [
         Kind::Advice,
         Kind::Startup,
         Kind::DailySummary,
@@ -67,6 +69,7 @@ impl Kind {
         Kind::OrderBlocked,
         Kind::LimitReached,
         Kind::OkxAccountUnavailable,
+        Kind::BtcBalanceShort,
     ];
 
     pub fn name(self) -> &'static str {
@@ -89,6 +92,7 @@ impl Kind {
             Kind::OrderBlocked => "ORDER_BLOCKED",
             Kind::LimitReached => "LIMIT_REACHED",
             Kind::OkxAccountUnavailable => "OKX_ACCOUNT_UNAVAILABLE",
+            Kind::BtcBalanceShort => "BTC_BALANCE_SHORT",
         }
     }
 
@@ -115,7 +119,8 @@ impl Kind {
             | Kind::TradeAlert
             | Kind::ExecutionLockLost
             | Kind::OrderStuck
-            | Kind::OkxAccountUnavailable => Severity::Critical,
+            | Kind::OkxAccountUnavailable
+            | Kind::BtcBalanceShort => Severity::Critical,
         }
     }
 
@@ -129,7 +134,9 @@ impl Kind {
             // Checked every ten minutes while the row stays stuck.
             Kind::OrderStuck => Duration::hours(6),
             // The hourly lane would otherwise repeat one cause every hour.
-            Kind::OrderBlocked | Kind::OkxAccountUnavailable => Duration::hours(6),
+            Kind::OrderBlocked | Kind::OkxAccountUnavailable | Kind::BtcBalanceShort => {
+                Duration::hours(6)
+            }
             Kind::LimitReached => Duration::days(7),
             Kind::Startup
             | Kind::DraStateRestoreFailed

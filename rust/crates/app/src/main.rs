@@ -73,7 +73,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
     let app = Arc::new(build()?);
     tokio::spawn(notify::run(app.clone()));
-    let listener = tokio::net::TcpListener::bind(("0.0.0.0", app.config.port)).await?;
+    // Loopback: the reverse proxy and the health checks are on this host.
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", app.config.port)).await?;
     tracing::info!("listening on {}", listener.local_addr()?);
     // Started only once the port is ours, so a failed start leaves nothing trading.
     let running = match &app.config.live {

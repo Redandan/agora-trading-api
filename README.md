@@ -37,7 +37,8 @@ Strategy-driven BTC-USDT spot trading service.
 
 - `rust/` — the service (Rust 1.94.1). Crates: `core` (pure strategy and money
   logic), `adapters`, `trade` (the only crate that can order), `lane-509`,
-  `lane-dra`, `notify`, `app` (binary `agora-trading-api`), `shadow`.
+  `lane-dra`, `notify`, `app` (binary `agora-trading-api`), `shadow`, `research`
+  (offline DRA tools, see `docs/dra-research-tools.md`).
 - `rust/fixtures/` — recorded behavior of the retired Java implementation that
   `cargo test` must reproduce.
 - `rust/schema/` — table structure used by the database tests.
@@ -92,6 +93,7 @@ Health endpoint: `http://localhost:8084/api/actuator/health`
 - `docs/strategy-driven-minimal-runtime.md`
 - `docs/score-buy-auto-exit-v2.md`
 - `docs/btc-dra-runtime-v1.md`
+- `docs/dra-research-tools.md`
 - `docs/btc-order-advice-v1.md`
 - `docs/forward-spot-performance-v1.md`
 - `docs/current-design-debt-and-next-actions.md`

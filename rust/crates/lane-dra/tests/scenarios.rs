@@ -425,10 +425,32 @@ async fn buy_lost_before_accept_is_never_resent() {
     buy_that_never_reached_the_book("buy_lost_before", Fault::LostBeforeAccept).await;
 }
 
+/// Java leaves this attempt unknown for good.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs AGORA_TEST_MYSQL"]
-async fn rejected_buy_stays_unknown_as_in_java() {
-    buy_that_never_reached_the_book("buy_reject", Fault::Reject("51008")).await;
+async fn a_rejected_buy_is_released_and_not_sent_again_for_that_bar() {
+    let env = Env::new("buy_reject").await;
+    env.fault(Fault::Reject("51008"));
+    let report = env.bar(0).await;
+    assert_eq!(
+        report.disposition.as_deref(),
+        Some("BUY_SUBMISSION_REJECTED")
+    );
+    let rejected = "BUY/1 REJECTED NOT_APPLICABLE";
+    assert_eq!(env.attempts().await, [rejected]);
+    assert!(env.lots().await[0].contains("DRA_BUY_REJECTED"));
+    env.lane.maintain().await;
+    env.process().maintain().await;
+    env.bar(0).await;
+    assert_eq!(env.attempts().await, [rejected]);
+    assert_eq!(env.posts(), [(BUY_ID.into(), "buy".into())]);
+}
+
+/// A code that does not prove there is no order releases nothing.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs AGORA_TEST_MYSQL"]
+async fn an_unlisted_rejection_code_stays_unknown() {
+    buy_that_never_reached_the_book("buy_reject_other", Fault::Reject("50004")).await;
 }
 
 /// Faults after the order exists: maintenance recovers the fill from the receipt.
@@ -546,28 +568,51 @@ async fn an_unreadable_exchange_posts_nothing() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs AGORA_TEST_MYSQL"]
-async fn sell_lost_or_rejected_is_never_resent() {
-    for (name, fault) in [
-        ("sell_lost_before", Fault::LostBeforeAccept),
-        ("sell_reject", Fault::Reject("51008")),
-    ] {
-        let env = Env::new(name).await;
-        env.open_lot().await;
-        env.price("110000");
-        env.fault(fault);
-        env.bar(1).await;
-        for hours in 2..4 {
-            env.lane.maintain().await;
-            env.bar(hours).await;
-        }
-        assert_eq!(
-            env.attempts().await,
-            [BUY_DONE, "SELL/1 SUBMISSION_UNKNOWN PENDING"],
-            "{name}"
-        );
-        assert!(env.lots().await[0].contains(":OPEN:"));
-        assert_eq!(env.posts().len(), 2, "{name}");
+async fn a_lost_sell_is_never_resent() {
+    let env = Env::new("sell_lost_before").await;
+    env.open_lot().await;
+    env.price("110000");
+    env.fault(Fault::LostBeforeAccept);
+    env.bar(1).await;
+    for hours in 2..4 {
+        env.lane.maintain().await;
+        env.bar(hours).await;
     }
+    assert_eq!(
+        env.attempts().await,
+        [BUY_DONE, "SELL/1 SUBMISSION_UNKNOWN PENDING"]
+    );
+    assert!(env.lots().await[0].contains(":OPEN:"));
+    assert_eq!(env.posts().len(), 2);
+}
+
+/// Java leaves this attempt unknown for good and never sells the lot again.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs AGORA_TEST_MYSQL"]
+async fn a_rejected_sell_is_released_and_tried_on_a_later_bar() {
+    let env = Env::new("sell_reject").await;
+    env.open_lot().await;
+    env.price("110000");
+    env.fault(Fault::Reject("51008"));
+    env.fault(Fault::Reject("51008"));
+    env.bar(1).await;
+    assert_eq!(
+        env.attempts().await,
+        [BUY_DONE, "SELL/1 REJECTED NOT_APPLICABLE"]
+    );
+    assert!(env.lots().await[0].contains(":OPEN:"));
+    env.bar(2).await;
+    env.bar(3).await;
+    assert_eq!(
+        env.attempts().await,
+        [
+            BUY_DONE,
+            "SELL/1 REJECTED NOT_APPLICABLE",
+            "SELL/2 REJECTED NOT_APPLICABLE",
+            "SELL/3 RECONCILED_FILLED RECONCILED"
+        ]
+    );
+    assert_eq!(env.posts().len(), 4);
 }
 
 #[tokio::test(flavor = "multi_thread")]

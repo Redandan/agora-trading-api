@@ -123,7 +123,10 @@ impl Broker for TestBroker {
 
     async fn spot_holdings(&self) -> Result<Vec<Holding>, BrokerError> {
         if self.hooks().holdings_down {
-            return Err(BrokerError("Fresh OKX trading holdings unavailable".into()));
+            return Err(BrokerError(
+                "Fresh OKX trading holdings unavailable".into(),
+                None,
+            ));
         }
         self.okx.spot_holdings().await
     }
@@ -633,7 +636,7 @@ async fn a_lost_answer_after_accept_is_reconciled_without_a_second_order() {
 async fn an_order_that_never_arrived_stays_reserved_and_blocks_the_lane() {
     for (name, fault) in [
         ("lost", Fault::LostBeforeAccept),
-        ("rejected", Fault::Reject("51008")),
+        ("unlisted", Fault::Reject("50004")),
     ] {
         let f = Fixture::new(name).await;
         let bar = unconfirmed_buy(&f, fault).await;
@@ -646,6 +649,48 @@ async fn an_order_that_never_arrived_stays_reserved_and_blocks_the_lane() {
         assert_eq!(f.marker(1).await, reserved);
         assert_eq!(f.posts(), 1);
     }
+}
+
+/// Java keeps it reserved, which stops the lane for good.
+#[tokio::test]
+#[ignore = "needs AGORA_TEST_MYSQL"]
+async fn a_rejected_buy_is_released_and_not_sent_again_for_that_bar() {
+    let f = Fixture::new("rejected").await;
+    let bar = f.bar(0, Shape::Buy).await;
+    f.fault(Fault::Reject("51008"));
+    let report = f.lane().on_closed_bar(&bar).await;
+    assert_eq!(outcomes(&report), ["BUY_SUBMISSION_REJECTED"]);
+    assert_eq!(report.alerts[0].level, Level::Critical);
+    assert!(f.marker(1).await.starts_with(&format!(
+        "{PREFIX}BUY_REJECTED:CL={}:ORDER=NOT_PLACED-51008",
+        buy_id(&bar)
+    )));
+    f.lane().on_closed_bar(&bar).await;
+    assert_eq!(f.posts(), 1);
+    // The lane trades again.
+    let next = f.bar(1, Shape::Buy).await;
+    f.lane().on_closed_bar(&next).await;
+    assert_eq!(f.posts(), 2);
+    f.assert_single_posts();
+}
+
+#[tokio::test]
+#[ignore = "needs AGORA_TEST_MYSQL"]
+async fn a_rejected_sell_releases_every_lot() {
+    let f = Fixture::new("sell_rejected").await;
+    let bar = lots_to_sell(&f).await;
+    f.fault(Fault::Reject("51008"));
+    let report = f.lane().on_closed_bar(&bar).await;
+    assert_eq!(outcomes(&report), ["SELL_SUBMISSION_REJECTED"]);
+    for lot in [1, 2] {
+        assert!(f.marker(lot).await.starts_with(&format!("{PREFIX}OPEN:")));
+    }
+    let next = f.bar(1, Shape::Buy).await;
+    f.lane().on_closed_bar(&next).await;
+    assert_eq!(f.lot(1, "realized_pnl").await, "2.97000000");
+    // The refused sell, then the next bar's sell and its buy.
+    assert_eq!(f.posts(), 3);
+    f.assert_single_posts();
 }
 
 #[tokio::test]
@@ -833,7 +878,6 @@ async fn too_little_btc_sells_nothing() {
 async fn an_unconfirmed_sell_keeps_every_lot_reserved() {
     for (name, fault, accepted) in [
         ("sell_lost", Fault::LostBeforeAccept, false),
-        ("sell_rejected", Fault::Reject("51008"), false),
         ("sell_dropped", Fault::LostAfterAccept, true),
         ("sell_gateway", Fault::GatewayErrorAfterAccept, true),
     ] {

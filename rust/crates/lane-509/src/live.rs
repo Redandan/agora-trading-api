@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use agora_core::dec::{Dec, Rounding};
 use agora_core::execution::tv509_client_order_id;
 use agora_core::lifecycle::Side;
-use agora_trade::{Broker, Lookup, Store, TradeResult};
+use agora_trade::{Broker, BrokerError, Lookup, Store, TradeResult};
 use chrono::{NaiveDateTime, TimeDelta, Utc};
 use serde_json::Value;
 use sqlx::MySqlPool;
@@ -555,10 +555,40 @@ impl<B: Broker> Lane<B> {
             .requested_notional_usdt
             .set_scale(2, Rounding::HalfUp)
             .to_f64();
-        let fill = match self
+        let answer = self
             .broker
             .market_buy(contract::SYMBOL, amount, &client_id)
-            .await
+            .await;
+        if let Err(BrokerError(text, Some(reason))) = &answer {
+            let fill = not_placed(reason);
+            let now = Utc::now().naive_utc();
+            rows::apply_buy(
+                self.pool(),
+                input.strategy_id,
+                lot_id,
+                &client_id,
+                &fill,
+                now,
+            )
+            .await?;
+            put(&mut context, "liveSignalId", lot_id);
+            let context = with_error(&context, text);
+            let outcome = "BUY_SUBMISSION_REJECTED";
+            self.audit(
+                run,
+                Outcome::Error,
+                outcome,
+                "BUY",
+                false,
+                Some(lot_id),
+                context,
+            )
+            .await;
+            let message = messages::rejected("BUY", &client_id, text);
+            Self::alert(run, Level::Critical, message);
+            return Ok(false);
+        }
+        let fill = match answer
             .map_err(Error::from)
             .map(fill_of)
             .and_then(|fill| require_valid_fill(&fill).map(|()| fill))
@@ -879,10 +909,31 @@ impl<B: Broker> Lane<B> {
             return Ok(());
         }
 
-        let fill = match self
+        let answer = self
             .broker
             .market_sell(contract::SYMBOL, &requested, Some(&client_id))
-            .await
+            .await;
+        if let Err(BrokerError(text, Some(reason))) = &answer {
+            let fill = not_placed(reason);
+            let now = Utc::now().naive_utc();
+            rows::apply_sell(self.pool(), strategy, &client_id, &fill, now).await?;
+            let context = with_error(&context, text);
+            let outcome = "SELL_SUBMISSION_REJECTED";
+            self.audit(
+                run,
+                Outcome::Error,
+                outcome,
+                "SELL",
+                false,
+                Some(first),
+                context,
+            )
+            .await;
+            let message = messages::rejected("SELL", &client_id, text);
+            Self::alert(run, Level::Critical, message);
+            return Ok(());
+        }
+        let fill = match answer
             .map_err(Error::from)
             .map(fill_of)
             .and_then(|fill| require_valid_fill(&fill).map(|()| fill))
@@ -970,6 +1021,19 @@ impl<B: Broker> Lane<B> {
         let message = messages::sell_filled(&fill, &sold, &requested, &realized);
         Self::alert(run, Level::Info, message);
         Ok(())
+    }
+}
+
+/// The fill of an order that certainly does not exist, to release its reservation.
+fn not_placed(reason: &str) -> Fill {
+    Fill {
+        order_id: format!("NOT_PLACED-{reason}"),
+        avg_price: None,
+        gross: Dec::zero(),
+        qty: Dec::zero(),
+        fee_amount: None,
+        fee_currency: None,
+        fee_usdt: None,
     }
 }
 

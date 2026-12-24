@@ -23,9 +23,29 @@ pub enum Execution {
     Live,
 }
 
-/// The text of the exception Java would raise.
+/// The text of the exception Java would raise, and, when the order certainly does not
+/// exist, why: OKX's rejection code or [`NOT_CONNECTED`]. `None` proves nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct BrokerError(pub String);
+pub struct BrokerError(pub String, pub Option<String>);
+
+/// No connection was made, so the order never left this process.
+pub const NOT_CONNECTED: &str = "NOT_CONNECTED";
+
+/// Order rejections after which no order exists. Deliberately short: a code missing here
+/// only means a reservation a person has to check, while a wrong one could order twice.
+/// Never add 51016 (the client order id exists) or a timeout code.
+const REJECTED: [&str; 7] = [
+    "51000", "51006", "51008", "51020", "51121", "51131", "51201",
+];
+
+fn rejection(response: &Value) -> Option<String> {
+    let first = &response["data"][0];
+    let code = as_text(&first["sCode"]);
+    (as_text(&response["code"]) == "1"
+        && as_text(&first["ordId"]).is_empty()
+        && REJECTED.contains(&code.as_str()))
+    .then_some(code)
+}
 
 impl std::fmt::Display for BrokerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -147,7 +167,7 @@ pub struct OkxBroker {
 }
 
 fn error(message: impl Into<String>) -> BrokerError {
-    BrokerError(message.into())
+    BrokerError(message.into(), None)
 }
 
 fn client_order_id_ok(id: &str) -> Result<(), BrokerError> {
@@ -349,7 +369,10 @@ impl OkxBroker {
         } else {
             self.http.get(url)
         };
-        let failed = |e: reqwest::Error| error(format!("OKX call failed [{path}]: {e}"));
+        let failed = |e: reqwest::Error| {
+            let not_sent = (method == "POST" && e.is_connect()).then(|| NOT_CONNECTED.into());
+            BrokerError(format!("OKX call failed [{path}]: {e}"), not_sent)
+        };
         let response = request
             .header("OK-ACCESS-KEY", &self.config.api_key)
             .header("OK-ACCESS-SIGN", signature)
@@ -373,7 +396,7 @@ impl OkxBroker {
     /// Posts one order and returns its acknowledgement.
     async fn place(&self, body: &str) -> Result<Value, BrokerError> {
         let response = self.send("POST", "/api/v5/trade/order", body).await?;
-        check_code(&response)?;
+        check_code(&response).map_err(|failed| BrokerError(failed.0, rejection(&response)))?;
         Ok(response["data"][0].clone())
     }
 
@@ -631,5 +654,23 @@ mod tests {
         assert_eq!(java_instant(at), "2023-11-14T22:13:20Z");
         let at = DateTime::from_timestamp_millis(1_700_000_000_050).unwrap();
         assert_eq!(java_instant(at), "2023-11-14T22:13:20.050Z");
+    }
+
+    #[test]
+    fn only_a_listed_rejection_without_an_order_proves_there_is_none() {
+        let answer = |code: &str, sub: &str, order: &str| serde_json::json!({"code": code, "data": [{"sCode": sub, "ordId": order}]});
+        assert_eq!(
+            rejection(&answer("1", "51008", "")).as_deref(),
+            Some("51008")
+        );
+        for unproven in [
+            answer("1", "51016", ""),
+            answer("1", "50004", ""),
+            answer("1", "51008", "700001"),
+            answer("50004", "", ""),
+            answer("2", "51008", ""),
+        ] {
+            assert_eq!(rejection(&unproven), None, "{unproven}");
+        }
     }
 }

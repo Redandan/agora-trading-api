@@ -1,7 +1,10 @@
 //! Which lane results become notices. Of these lanes, Java messages only about owner
 //! 509 orders; the DRA notices are additions for what it only writes to the audit table.
 
+use std::collections::BTreeMap;
+
 use agora_adapters::db::Kline;
+use agora_core::position::Position;
 use agora_lane_dra::{BarReport, LaneEvent, MaintenanceReport};
 use agora_notify::{render, Kind};
 use agora_trade::stamp;
@@ -103,7 +106,7 @@ fn unresolved(core: &Core, events: &[LaneEvent]) {
         let code = [&event.reason, &event.blocker]
             .into_iter()
             .flatten()
-            .find(|code| code.contains("UNRESOLVED"));
+            .find(|code| code.contains("UNRESOLVED") || code.contains("SUBMISSION_REJECTED"));
         let Some(code) = code else {
             continue;
         };
@@ -113,10 +116,15 @@ fn unresolved(core: &Core, events: &[LaneEvent]) {
             .and_then(|json| serde_json::from_str(json).ok())
             .unwrap_or_default();
         let order = context["clientOrderId"].as_str().unwrap_or("未知");
+        let text = if code.contains("SUBMISSION_REJECTED") {
+            render::dra_order_rejected(order, code, Utc::now())
+        } else {
+            render::dra_order_unresolved(order, code, Utc::now())
+        };
         core.alert(
             Kind::DraOrderUnresolved,
             format!("dra-unresolved:{code}:{order}"),
-            render::dra_order_unresolved(order, code, Utc::now()),
+            text,
         );
     }
 }
@@ -128,31 +136,73 @@ pub(super) fn maintenance(core: &Core, report: &MaintenanceReport) {
     }
 }
 
-/// An order the exchange does not know is never retried, and the lane only notes that on
-/// the attempt: no event says so.
-pub(super) async fn orders_not_found(core: &Core) {
-    let found: Result<Vec<Vec<u8>>, sqlx::Error> = sqlx::query_scalar(
-        "SELECT CAST(client_order_id AS BINARY) FROM bt_spot_execution_attempt \
-         WHERE strategy_contract = 'BTC_DAILY_REVERSAL_ACCUMULATION_V1' \
-         AND state IN ('SUBMITTING', 'SUBMISSION_UNKNOWN', 'PROVIDER_ACCEPTED') \
-         AND last_reconciliation_error = 'PROVIDER_ORDER_NOT_FOUND_NO_RETRY' ORDER BY id",
-    )
-    .fetch_all(core.store.pool())
-    .await;
-    let code = "PROVIDER_ORDER_NOT_FOUND_NO_RETRY";
-    match found {
-        Ok(orders) => {
-            for order in orders {
-                let order = String::from_utf8_lossy(&order);
+/// Reservations no bar has settled, from the rows themselves, so that one left by a crash
+/// or an earlier run is reported too. The caller keeps the lanes idle meanwhile.
+pub(super) async fn stuck_orders(core: &Core) {
+    match stuck(core).await {
+        Ok(found) => {
+            for ((owner, lot), order) in found {
                 core.alert(
-                    Kind::DraOrderUnresolved,
-                    format!("dra-unresolved:{code}:{order}"),
-                    render::dra_order_unresolved(&order, code, Utc::now()),
+                    Kind::OrderStuck,
+                    format!("order-stuck:{lot}"),
+                    render::order_stuck(owner, lot, &order, Utc::now()),
                 );
             }
         }
-        Err(error) => tracing::warn!("[Notify] DRA order check unavailable: {error}"),
+        Err(error) => tracing::warn!("[Notify] stuck order check unavailable: {error}"),
     }
+}
+
+/// Id, strategy, marker, `auto_traded`.
+type LotRow = (i64, i64, Option<Vec<u8>>, Option<i64>);
+
+/// `(owner, lot) -> client order id`.
+async fn stuck(core: &Core) -> Result<BTreeMap<(&'static str, i64), String>, sqlx::Error> {
+    let text = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
+    let mut found = BTreeMap::new();
+    let attempts: Vec<(i64, Vec<u8>)> = sqlx::query_as(
+        "SELECT live_signal_id, CAST(client_order_id AS BINARY) FROM bt_spot_execution_attempt \
+         WHERE strategy_contract = 'BTC_DAILY_REVERSAL_ACCUMULATION_V1' \
+         AND state IN ('SUBMITTING', 'SUBMISSION_UNKNOWN', 'PROVIDER_ACCEPTED')",
+    )
+    .fetch_all(core.store.pool())
+    .await?;
+    for (lot, order) in attempts {
+        found.insert(("DRA", lot), text(order));
+    }
+    let lots: Vec<LotRow> = sqlx::query_as(
+        "SELECT id, strategy_id, CAST(filter_reason AS BINARY), CAST(auto_traded + 0 AS SIGNED) \
+         FROM bt_live_signal WHERE symbol = 'BTCUSDT' AND exit_time IS NULL \
+         AND notified_at IS NOT NULL AND strategy_id IN (?, ?)",
+    )
+    .bind(core.settings.tv.strategy_id)
+    .bind(agora_lane_dra::LEDGER_STRATEGY_ID)
+    .fetch_all(core.store.pool())
+    .await?;
+    for (lot, strategy, reason, traded) in lots {
+        let reason = reason.map(text);
+        let position = Position {
+            filter_reason: reason.as_deref(),
+            auto_traded: traded.map(|value| value != 0),
+            exited: false,
+        };
+        if !position.execution_unresolved() {
+            continue;
+        }
+        let owner = if strategy == agora_lane_dra::LEDGER_STRATEGY_ID {
+            "DRA"
+        } else {
+            "509"
+        };
+        let order = reason
+            .as_deref()
+            .and_then(|reason| reason.split(':').find_map(|part| part.strip_prefix("CL=")))
+            .unwrap_or("未知");
+        found
+            .entry((owner, lot))
+            .or_insert_with(|| order.to_string());
+    }
+    Ok(found)
 }
 
 /// A blocked bar is only visible in the row the lane wrote for it.

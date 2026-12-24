@@ -24,6 +24,7 @@ use agora_core::risk::{exact_canary_limits, RiskMode};
 use agora_core::time::NaiveDateTime;
 use agora_trade::{Broker, Store};
 
+pub use audit::LEDGER_STRATEGY_ID;
 pub use error::LaneError;
 pub use runtime::{plan_closed_bar, replan_closed_bar, Observation, PlannedRecord, RuntimePlan};
 

@@ -28,7 +28,7 @@ pub struct App {
     pub notifier: Option<agora_notify::Notifier<notify::Sender>>,
     pub started_at: String,
     /// Set once, when the live lanes have started.
-    pub execution: OnceLock<Arc<live::ExecutionLock>>,
+    pub execution: OnceLock<live::Health>,
 }
 
 fn build() -> Result<App, String> {
@@ -79,7 +79,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let running = match &app.config.live {
         Some(settings) => {
             let running = live::start(settings.clone(), notify::alerts(app.clone())).await?;
-            let _ = app.execution.set(running.lock());
+            let _ = app.execution.set(running.health());
             tracing::warn!("[Execution] LIVE: this process places orders");
             Some(running)
         }

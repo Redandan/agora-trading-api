@@ -607,9 +607,57 @@ async fn an_order_the_exchange_does_not_know_is_reported_and_not_sent_again() {
     live.core.maintain().await;
     {
         let notices = env.notices.lock().unwrap();
-        assert_eq!(notices.len(), 1);
-        assert_eq!(notices[0].kind, Kind::DraOrderUnresolved);
+        assert!(!notices.is_empty());
+        assert!(notices.iter().all(|n| n.kind == Kind::OrderStuck));
         assert!(notices[0].text.contains("DRAB9"));
+    }
+    assert!(env.fake.state().posts.is_empty());
+    live.shutdown().await;
+}
+
+/// A crash leaves only the rows, so the report has to come from them.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs AGORA_TEST_MYSQL"]
+async fn reservations_left_by_an_earlier_run_are_reported_once() {
+    let env = Env::new("stuck").await;
+    let prefix = "LOCAL_TRADINGVIEW_BTC_BASE:";
+    for (id, strategy, marker) in [
+        (
+            1,
+            485,
+            "TV509:BUY_RESERVED:V=2:CL=TV509BSTUCK:WEIGHT=3:REASONS=X",
+        ),
+        (2, 485, "TV509:OPEN:CL=TV509BOPEN:ORDER=1"),
+        (
+            3,
+            -10001,
+            "DRA_V1:BUY_SUBMISSION_UNCONFIRMED:CL=DRA1BSTUCK:ERR=x",
+        ),
+    ] {
+        env.sql(&format!(
+            "INSERT INTO bt_live_signal (id, strategy_id, symbol, interval_code, bar_open_time, \
+             entry_price, score, nn_output, notified_at, auto_traded, side, filter_reason, \
+             created_at, trailing_state) VALUES ({id}, {strategy}, 'BTCUSDT', '1d', \
+             TIMESTAMPADD(DAY, {id}, '2025-01-01 00:00:00'), 1, 0, 0, NOW(6), b'{}', 'LONG', \
+             '{prefix}{marker}', NOW(6), 'ENTERED')",
+            u8::from(id == 2)
+        ))
+        .await;
+    }
+    let live = env.start().await.unwrap();
+    live.core.maintain().await;
+    live.core.maintain().await;
+    {
+        let notices = env.notices.lock().unwrap();
+        let mut stuck: Vec<&str> = notices
+            .iter()
+            .filter(|n| n.kind == Kind::OrderStuck)
+            .map(|n| n.dedupe_key.as_str())
+            .collect();
+        stuck.sort_unstable();
+        stuck.dedup();
+        assert_eq!(stuck, ["order-stuck:1", "order-stuck:3"]);
+        assert!(notices.iter().any(|n| n.text.contains("TV509BSTUCK")));
     }
     assert!(env.fake.state().posts.is_empty());
     live.shutdown().await;

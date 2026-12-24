@@ -35,10 +35,12 @@ pub enum Kind {
     /// Owner 509 order messages, `CRITICAL` level in Java.
     TradeAlert,
     ExecutionLockLost,
+    /// A reservation no code can settle; a person has to check the exchange.
+    OrderStuck,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 13] = [
+    pub const ALL: [Kind; 14] = [
         Kind::Advice,
         Kind::Startup,
         Kind::DailySummary,
@@ -52,6 +54,7 @@ impl Kind {
         Kind::TradeFill,
         Kind::TradeAlert,
         Kind::ExecutionLockLost,
+        Kind::OrderStuck,
     ];
 
     pub fn name(self) -> &'static str {
@@ -69,6 +72,7 @@ impl Kind {
             Kind::TradeFill => "TRADE_FILL",
             Kind::TradeAlert => "TRADE_ALERT",
             Kind::ExecutionLockLost => "EXECUTION_LOCK_LOST",
+            Kind::OrderStuck => "ORDER_STUCK",
         }
     }
 
@@ -87,7 +91,8 @@ impl Kind {
             Kind::DraStateRestoreFailed
             | Kind::DraOrderUnresolved
             | Kind::TradeAlert
-            | Kind::ExecutionLockLost => Severity::Critical,
+            | Kind::ExecutionLockLost
+            | Kind::OrderStuck => Severity::Critical,
         }
     }
 
@@ -98,6 +103,8 @@ impl Kind {
             Kind::HistoryIncomplete | Kind::StrategyError => Duration::hours(4),
             // The key already names the day or the revision.
             Kind::Advice | Kind::DailySummary => Duration::days(7),
+            // Checked every ten minutes while the row stays stuck.
+            Kind::OrderStuck => Duration::hours(6),
             Kind::Startup
             | Kind::DraStateRestoreFailed
             | Kind::DraOrderUnresolved

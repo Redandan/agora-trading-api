@@ -8,5 +8,6 @@ pub mod testkit;
 
 pub use broker::{
     Broker, BrokerError, Execution, InstrumentRules, Lookup, OkxBroker, Snapshot, TradeResult,
+    NOT_CONNECTED,
 };
 pub use store::{stamp, Store};

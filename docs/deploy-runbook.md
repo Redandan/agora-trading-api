@@ -62,6 +62,7 @@ sudo systemctl restart agora-trading-rust.service
 | `LIMIT_REACHED` | 509 達到曝險上限 | 7 天 |
 | `OKX_ACCOUNT_UNAVAILABLE` | OKX 私有唯讀查詢每 10 分鐘一次，連續 3 次失敗（緊急，`TRADING_NOTIFY_MUTE` 不會靜音） | 6 小時 |
 | `BTC_BALANCE_SHORT` | OKX 交易帳戶的 BTC 少於帳上未平倉合計，連續 2 次（每 10 分鐘一次；緊急，`TRADING_NOTIFY_MUTE` 不會靜音） | 6 小時 |
+| `STABLECOIN_FLOW` | USDT 流通量單日變化達 ±0.5% 或 7 日達 ±1.5%（僅供觀察，不影響下單；需 `TRADING_MARKET_SIGNALS_ENABLED=true`，每日摘要同時多兩行） | 7 天 |
 
 `health/execution` 不看 OKX 帳戶：金鑰失效時重啟沒有用，回 503 只會讓監看腳本報「服務可能停了」、讓部署驗證失敗。查詢只證明能讀，不證明有下單權限。
 

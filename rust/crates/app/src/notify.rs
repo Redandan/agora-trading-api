@@ -160,7 +160,8 @@ async fn daily_summary(app: &App, notifier: &Notifier<Sender>, now: DateTime<Utc
         .outbox()
         .counts(now - chrono::Duration::hours(24))
         .unwrap_or_default();
-    let text = render::daily_summary(&situation, &counts, now);
+    let market = app.signals.summary(&app.db, now).await;
+    let text = render::daily_summary(&situation, &market, &counts, now);
     log_failure(
         "daily summary",
         notifier.submit(&Notice::new(Kind::DailySummary, key, text, now)),
@@ -187,6 +188,7 @@ async fn refresh(app: &App) {
     };
     let now = Utc::now();
     check_market(app, notifier, now).await;
+    app.signals.refresh(notifier, now).await;
     daily_summary(app, notifier, now).await;
     let keep = chrono::Duration::days(app.config.notify.retention_days);
     log_failure("retention", notifier.outbox().prune(now, keep));

@@ -47,10 +47,12 @@ pub enum Kind {
     OkxAccountUnavailable,
     /// The exchange holds less BTC than the open lots add up to.
     BtcBalanceShort,
+    /// A large move in stablecoin supply, for reading only.
+    StablecoinFlow,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 19] = [
+    pub const ALL: [Kind; 20] = [
         Kind::Advice,
         Kind::Startup,
         Kind::DailySummary,
@@ -70,6 +72,7 @@ impl Kind {
         Kind::LimitReached,
         Kind::OkxAccountUnavailable,
         Kind::BtcBalanceShort,
+        Kind::StablecoinFlow,
     ];
 
     pub fn name(self) -> &'static str {
@@ -93,6 +96,7 @@ impl Kind {
             Kind::LimitReached => "LIMIT_REACHED",
             Kind::OkxAccountUnavailable => "OKX_ACCOUNT_UNAVAILABLE",
             Kind::BtcBalanceShort => "BTC_BALANCE_SHORT",
+            Kind::StablecoinFlow => "STABLECOIN_FLOW",
         }
     }
 
@@ -106,7 +110,8 @@ impl Kind {
             | Kind::Startup
             | Kind::DailySummary
             | Kind::TradeFill
-            | Kind::LimitReached => Severity::Info,
+            | Kind::LimitReached
+            | Kind::StablecoinFlow => Severity::Info,
             Kind::MarketStale
             | Kind::HistoryIncomplete
             | Kind::StrategyError
@@ -130,7 +135,9 @@ impl Kind {
             Kind::MarketStale => Duration::hours(1),
             Kind::HistoryIncomplete | Kind::StrategyError => Duration::hours(4),
             // The key already names the day or the revision.
-            Kind::Advice | Kind::DailySummary | Kind::DailyBarMissed => Duration::days(7),
+            Kind::Advice | Kind::DailySummary | Kind::DailyBarMissed | Kind::StablecoinFlow => {
+                Duration::days(7)
+            }
             // Checked every ten minutes while the row stays stuck.
             Kind::OrderStuck => Duration::hours(6),
             // The hourly lane would otherwise repeat one cause every hour.

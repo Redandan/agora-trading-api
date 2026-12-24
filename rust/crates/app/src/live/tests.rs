@@ -741,6 +741,172 @@ async fn a_missed_daily_bar_and_a_missing_fee_are_reported() {
     live.shutdown().await;
 }
 
+/// `(kind, dedupe key)` of every notice so far.
+fn keyed(env: &Env) -> Vec<(Kind, String)> {
+    let notices = env.notices.lock().unwrap();
+    notices
+        .iter()
+        .map(|n| (n.kind, n.dedupe_key.clone()))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs AGORA_TEST_MYSQL"]
+async fn a_buy_that_cannot_be_paid_for_is_reported() {
+    let env = Env::new("nousdt").await;
+    let close = now() - TimeDelta::seconds(10);
+    let open = close - TimeDelta::days(2);
+    env.history_for_a_buy(open).await;
+    env.fake.state().usdt_available = Dec::zero();
+    let live = env.start().await.unwrap();
+    env.connected().await;
+    env.binance.send(&binance_bar(open, close, true));
+    eventually("the notice", || async {
+        env.kinds().contains(&Kind::OrderBlocked)
+    })
+    .await;
+    assert_eq!(
+        keyed(&env),
+        [(
+            Kind::OrderBlocked,
+            "blocked:509:INSUFFICIENT_AVAILABLE_USDT".to_string()
+        )]
+    );
+    assert!(env.fake.state().posts.is_empty());
+    live.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs AGORA_TEST_MYSQL"]
+async fn blocked_orders_are_grouped_by_owner_and_cause() {
+    use agora_lane_509::{AuditRecord, Report};
+    use agora_lane_dra::BarReport;
+    let env = Env::new("blocked").await;
+    let live = env.start().await.unwrap();
+    let row = |event_type: &'static str, decision: &str, code: &str| {
+        let record = AuditRecord {
+            event_type,
+            outcome: "BLOCKED",
+            strategy_id: Some(485),
+            symbol: "BTCUSDT".into(),
+            interval_code: None,
+            bar_open_time: None,
+            blocker: (event_type == "ENTRY_SKIP").then(|| code.to_string()),
+            reason: Some(code.to_string()),
+            context: [("decision".to_string(), decision.into())]
+                .into_iter()
+                .collect(),
+            live_signal_id: None,
+        };
+        (None, record)
+    };
+    let report = Report {
+        audits: vec![
+            row("ENTRY_SKIP", "BUY", "STRATEGY_EXPOSURE_CAP_300_USDT"),
+            row("ENTRY_SKIP", "BUY", "OKX_PREFLIGHT_UNAVAILABLE:timed out"),
+            row("ENTRY_SKIP", "SELL", "STRATEGY_BTC_NOT_FULLY_AVAILABLE"),
+            row(
+                "AUTOTRADE_FAIL",
+                "SELL",
+                "EXIT_INSTRUMENT_RULES_UNAVAILABLE",
+            ),
+            // Each of these has its own notice or is normal.
+            row("ENTRY_SKIP", "BUY", "DUPLICATE_BAR_ALREADY_RESERVED"),
+            row("ENTRY_SKIP", "BUY", "UNRESOLVED_509_ORDER_RESERVATION"),
+            row("ENTRY_SKIP", "HOLD", "LIVE_SIGNAL_STALE_90_MINUTES"),
+            row("AUTOTRADE_FAIL", "SELL", "SELL_SUBMISSION_UNCONFIRMED"),
+        ],
+        exit_skipped: Some("EXIT_PRICE_UNAVAILABLE"),
+        ..Default::default()
+    };
+    alerts::owner_509(&live.core, &report);
+    let blocked = |key: &str| (Kind::OrderBlocked, format!("blocked:{key}"));
+    assert_eq!(
+        keyed(&env),
+        [
+            (
+                Kind::LimitReached,
+                "blocked:509:STRATEGY_EXPOSURE_CAP_300_USDT".to_string()
+            ),
+            blocked("509:OKX_PREFLIGHT_UNAVAILABLE"),
+            blocked("509:STRATEGY_BTC_NOT_FULLY_AVAILABLE"),
+            blocked("509:EXIT_INSTRUMENT_RULES_UNAVAILABLE"),
+            blocked("509:EXIT_PRICE_UNAVAILABLE"),
+        ]
+    );
+    env.notices.lock().unwrap().clear();
+
+    let event = |blocker: Option<&str>, reason: Option<&str>| LaneEvent {
+        event_type: "ENTRY_SKIP".into(),
+        outcome: "BLOCKED".into(),
+        blocker: blocker.map(Into::into),
+        reason: reason.map(Into::into),
+        live_signal_id: None,
+        context_json: None,
+    };
+    let report = BarReport {
+        events: vec![
+            event(Some("DRA_OWNED_BTC_NOT_FULLY_AVAILABLE"), None),
+            event(None, Some("DRA_EXIT_PRICE_PROTECTION_UNAVAILABLE")),
+            event(Some("DRA_SINGLE_LOT_ALREADY_OPEN"), None),
+        ],
+        exit_price_unavailable: true,
+        ..Default::default()
+    };
+    let at = last_hour();
+    let price = Dec::lit("100000");
+    let kline = Kline {
+        symbol: "BTCUSDT".into(),
+        interval_code: "1h".into(),
+        source: "okx".into(),
+        open_time: Some(at),
+        close_time: Some(at + TimeDelta::hours(1)),
+        open: price.clone(),
+        high: price.clone(),
+        low: price.clone(),
+        close: price,
+    };
+    alerts::dra(&live.core, &kline, &report).await;
+    assert_eq!(
+        keyed(&env),
+        [
+            blocked("DRA:DRA_OWNED_BTC_NOT_FULLY_AVAILABLE"),
+            blocked("DRA:DRA_EXIT_PRICE_PROTECTION_UNAVAILABLE"),
+            blocked("DRA:DRA_EXIT_PRICE_UNAVAILABLE"),
+        ]
+    );
+    live.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs AGORA_TEST_MYSQL"]
+async fn an_account_that_cannot_be_read_is_reported_after_three_tries() {
+    let env = Env::new("account").await;
+    let live = env.start().await.unwrap();
+    let count = || {
+        let kinds = env.kinds();
+        kinds
+            .iter()
+            .filter(|k| **k == Kind::OkxAccountUnavailable)
+            .count()
+    };
+    env.fake.state().reads_down = true;
+    live.core.maintain().await;
+    live.core.maintain().await;
+    assert_eq!(count(), 0);
+    live.core.maintain().await;
+    assert_eq!(count(), 1);
+    // One good read starts the count again.
+    env.fake.state().reads_down = false;
+    live.core.maintain().await;
+    env.fake.state().reads_down = true;
+    live.core.maintain().await;
+    live.core.maintain().await;
+    assert_eq!(count(), 1);
+    assert!(env.fake.state().posts.is_empty());
+    live.shutdown().await;
+}
+
 #[test]
 fn only_actionable_trade_messages_get_the_java_footer() {
     let sell = "【BTC 賣出成交｜509 策略】\n平台：OKX 現貨";

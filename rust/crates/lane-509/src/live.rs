@@ -33,6 +33,8 @@ pub struct Report {
     /// Rows written, or attempted: the id is `None` when the write failed.
     pub audits: Vec<(Option<u64>, AuditRecord)>,
     pub error: Option<String>,
+    /// Open lots whose exit could not be judged, for a reason no audit row records.
+    pub exit_skipped: Option<&'static str>,
 }
 
 pub struct Lane<B> {
@@ -828,6 +830,7 @@ impl<B: Broker> Lane<B> {
         }
         let price = self.broker.last_price(contract::SYMBOL).await;
         let Some(price) = price.filter(Dec::is_positive) else {
+            run.report.exit_skipped = Some("EXIT_PRICE_UNAVAILABLE");
             return Ok(());
         };
         let trigger = Dec::lit(contract::NET_PROFIT_TRIGGER);
@@ -850,6 +853,7 @@ impl<B: Broker> Lane<B> {
             rules.min_size.filter(Dec::is_positive),
             rules.lot_size.filter(Dec::is_positive),
         ) else {
+            run.report.exit_skipped = Some("EXIT_INSTRUMENT_RULES_INCOMPLETE");
             return Ok(());
         };
         let requested = floor_to_lot(

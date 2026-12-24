@@ -147,6 +147,36 @@ pub fn order_stuck(owner: &str, lot: i64, client_order_id: &str, at: DateTime<Ut
     layout(Kind::OrderStuck, "訂單結果未確認，需人工處理", &lines, at)
 }
 
+/// `side` is 買進 or 出場; `code` is the blocker the lane recorded.
+pub fn order_blocked(owner: &str, side: &str, code: &str, at: DateTime<Utc>) -> String {
+    let lines = [
+        format!("策略：{owner}"),
+        format!("原因：{code}"),
+        format!("影響：這次沒有{side}，沒有送出訂單；下一根 K 線會再評估"),
+        "處置：依原因檢查 OKX 餘額、API key 與交易所狀態".into(),
+    ];
+    layout(Kind::OrderBlocked, &format!("{side}被擋下"), &lines, at)
+}
+
+pub fn limit_reached(owner: &str, code: &str, at: DateTime<Utc>) -> String {
+    let lines = [
+        format!("策略：{owner}"),
+        format!("原因：{code}"),
+        "影響：已達曝險上限，出場前不會再買進（正常限制，不是故障）".into(),
+    ];
+    layout(Kind::LimitReached, "已達曝險上限", &lines, at)
+}
+
+pub fn okx_account_unavailable(failures: u32, error: &str, at: DateTime<Utc>) -> String {
+    let lines = [
+        format!("狀態：OKX 私有唯讀查詢連續失敗 {failures} 次"),
+        format!("錯誤：{error}"),
+        "影響：讀不到帳戶時不會買進，出場也可能送不出去".into(),
+        "處置：檢查 API key 是否失效、權限或 IP 限制，以及 OKX 狀態".into(),
+    ];
+    layout(Kind::OkxAccountUnavailable, "OKX 帳戶讀取失敗", &lines, at)
+}
+
 /// `MarketDataTelegramAlertFormatter.wsStopped`, word for word.
 pub fn stream_stopped(provider: &str, symbol: &str, interval: &str, reason: &str) -> String {
     let display = match provider {

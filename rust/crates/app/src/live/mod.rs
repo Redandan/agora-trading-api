@@ -10,13 +10,13 @@ mod performance;
 mod tests;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use agora_adapters::db::{self, Kline};
 use agora_adapters::market::{self, ClosedBar, Subscription};
-use agora_adapters::okx::OkxConfig;
+use agora_adapters::okx::{Okx, OkxConfig};
 use agora_lane_dra::DraLane;
 use agora_notify::{Kind, Notice};
 use agora_trade::{stamp, Execution, OkxBroker, Store};
@@ -89,6 +89,9 @@ pub struct Core {
     dra: Arc<DraLane<OkxBroker>>,
     settings: Settings,
     alerts: Alerts,
+    /// Signed reads only; orders go through the lanes' brokers.
+    account: Okx,
+    account_failures: AtomicU32,
     /// Where newly inserted bars wait for their lanes, one queue per series.
     queues: HashMap<Series, mpsc::UnboundedSender<ClosedBar>>,
     /// Held for reading by work that may place an order.
@@ -261,6 +264,10 @@ impl Core {
 
     async fn maintain(&self) {
         self.reconcile_receipts().await;
+        // Outside the write lock below: a slow exchange must not hold up a bar.
+        if !self.stopping() && self.lock.held().await {
+            alerts::okx_account(self).await;
+        }
         // Waits out any bar in progress, so that no order is between reserve and answer.
         let _quiet = self.working.write().await;
         if !self.stopping() && self.lock.held().await {
@@ -455,6 +462,7 @@ pub async fn start(settings: Settings, alerts: Alerts) -> Result<Live, String> {
     };
     let tv = agora_lane_509::Lane::new(store.clone(), broker()?, settings.tv.clone());
     let dra = DraLane::new(store.clone(), Some(broker()?), settings.dra.clone());
+    let account = Okx::new(settings.okx.clone()).map_err(|error| error.to_string())?;
     let http = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(5))
         .read_timeout(Duration::from_secs(10))
@@ -481,6 +489,8 @@ pub async fn start(settings: Settings, alerts: Alerts) -> Result<Live, String> {
         dra: Arc::new(dra),
         settings,
         alerts,
+        account,
+        account_failures: AtomicU32::new(0),
         queues,
         working: RwLock::new(()),
         streams_down: Arc::default(),

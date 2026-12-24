@@ -863,6 +863,17 @@ async fn profitable_lots_are_sold_together_and_booked_as_java_books_them() {
 
 #[tokio::test]
 #[ignore = "needs AGORA_TEST_MYSQL"]
+async fn an_exit_without_a_price_is_reported_and_sells_nothing() {
+    let f = Fixture::new("sell_noprice").await;
+    let bar = lots_to_sell(&f).await;
+    f.fake.state().price = Dec::zero();
+    let report = f.lane().on_closed_bar(&bar).await;
+    assert_eq!(report.exit_skipped, Some("EXIT_PRICE_UNAVAILABLE"));
+    assert_eq!(f.posts(), 0);
+}
+
+#[tokio::test]
+#[ignore = "needs AGORA_TEST_MYSQL"]
 async fn too_little_btc_sells_nothing() {
     let f = Fixture::new("sell_short").await;
     let bar = lots_to_sell(&f).await;

@@ -322,6 +322,17 @@ async fn bootstrap_needs_the_whole_history() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs AGORA_TEST_MYSQL"]
+async fn an_open_lot_without_a_price_is_reported_and_kept() {
+    let env = Env::new("exit_noprice").await;
+    env.open_lot().await;
+    env.price("0");
+    let report = env.bar(1).await;
+    assert!(report.exit_price_unavailable);
+    assert_eq!(env.attempts().await, [BUY_DONE]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs AGORA_TEST_MYSQL"]
 async fn buy_then_profit_exit_closes_the_lot() {
     let env = Env::new("round_trip").await;
     env.open_lot().await;

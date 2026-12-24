@@ -147,6 +147,15 @@ capital ownership. This runtime can read Grid status and economic evidence but
 cannot create, amend, or stop a Grid. Strategy inventory and Grid inventory
 must never consume or sell each other's BTC implicitly.
 
+`getOkxNativeSpotGridStatus` adds `rangeObservations` for each active bot:
+`ABOVE_RANGE`, `BELOW_RANGE` or `WITHIN_RANGE` (bounds count as inside), with the
+deviation from the nearest bound. A missing, mismatched, invalid, stale (over 60
+seconds) or future (over 5 seconds) ticker or range gives `MISSING_PROOF`. These
+are observations only; a provider `running` state does not mean the price is in
+range. Sub-order lists that are incomplete never support an exact-net or
+no-live-orders claim; a stopped bot's live list answers `51291`, which is not
+proof that it has no orders.
+
 ## Runtime strategy layer
 
 Closed bars are dispatched to owner 509 (`rust/crates/lane-509`) and then DRA

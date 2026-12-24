@@ -1,8 +1,6 @@
 # Rust 與 Java 的行為差異，以及照搬下來的限制
 
-Java 原始碼最後存在於 commit `cc8141220c4ccdabcf1d8f3bb0714ba4b4700da5`。移植時以「行為不變」為原則；下面是後來刻意不同的地方、沒有移植的功能，以及仍照 Java 保留的限制。改寫過程的計畫與比對紀錄在 git 歷史（`docs/rust-rewrite-plan.md`、`docs/rust-rewrite-inventory.md`）。
-
-
+Java 原始碼最後存在於 commit `cc8141220c4ccdabcf1d8f3bb0714ba4b4700da5`。移植時以「行為不變」為原則；下面是後來刻意不同的地方、沒有移植的功能，以及仍照 Java 保留的限制。改寫過程的計畫與比對紀錄在 git 歷史。
 
 ## 沒有移植或介面不同
 

@@ -1,7 +1,5 @@
 # Current Design Debt and Next Actions
 
-The dated repair history of the Java service is in git history.
-
 ## Product decision
 
 The product is a small strategy-driven BTC spot runtime:
@@ -105,12 +103,6 @@ eligibility, actual fee reconciliation, realized PnL, and duplicate prevention.
 Deployment and continuity evidence are functional evidence, not profitability
 evidence.
 
-The owner authorized one narrow exception on 2026-07-29: bootstrap must replay
-historical arm, expiry, last-entry-signal, and cooldown state before the first
-genuine closed bar. It must not reconstruct historical lots or submit a
-historical, deployment, restart, or test order. This lifecycle correction does
-not authorize DRA V2, scaling, a new entry factor, or a changed exit.
-
 ### P2 — Separate current state from evidence history
 
 DRA restores state by scanning recent evidence JSON rows. This is
@@ -122,9 +114,8 @@ append-only.
 
 ### P2 — Enforce strategy-and-bar uniqueness durably
 
-The closed-bar listener is asynchronous and the in-process DRA bar guard is
-process-local. Order reservation has durable uniqueness, but evidence/state
-advancement is not yet protected by a database uniqueness contract for
+The DRA bar guard is process-local. Order reservation has durable uniqueness, but
+evidence/state advancement is not protected by a database uniqueness contract for
 canonical strategy plus bar. Add that constraint before multi-instance
 evaluation.
 

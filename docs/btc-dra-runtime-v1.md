@@ -1,9 +1,5 @@
 # BTC DRA Runtime V1
 
-> Test runs, class names and `mvn` commands quoted below belong to the Java
-> implementation removed after `cc814122`. The contract applies to the Rust
-> service.
-
 ## Status
 
 `BTC_DAILY_REVERSAL_ACCUMULATION_V1@v1`, abbreviated `DRA`, means
@@ -127,19 +123,6 @@ The two modes share existing DRA history; there is no PnL reset or new ledger.
 This profile applies only to DRA. Owner 509, Grid and legacy/manual assets are
 outside its allocation budget; no whole-account loss protection is implied.
 
-Local acceptance on 2026-10-03 passed 118 focused contract tests, Java 21
-`mvn -DskipTests package`, retained shell/PowerShell syntax checks, environment
-template validation, and 14 deployment risk-mode parsing cases. Tests cover
-default/explicit/invalid mode binding, selected amount through durable
-reservation to the offline provider double, provider-minimum rejection,
-unchanged existing quantities and profit exits, no loss/age exit, and separate
-current-versus-recorded mode evidence. No test starts Spring or places a real order.
-
-The frozen AGGRESSIVE baseline replay remains byte-identical to the previous
-diagnostic (`sha256: 0d9855902eeaba782310f0479f8dee6cacda18e019bee2149f6b56e385530bec`).
-This checks behavior preservation only; no new candidate, OOS, return forecast,
-or profitability claim was created.
-
 ## Provider-owned quantity precision — 2026-10-06
 
 `DRA_OWNED_QUANTITY_V1` separates the exact provider net quantity from the
@@ -217,15 +200,6 @@ Earn and exact bot lifecycle reconciliation are excluded, so whole-account
 completeness remains explicitly false. No whole-account loss cap, transfer,
 pause or rebalance is introduced.
 
-The 2026-10-03 local acceptance passed 140 focused contract tests, Java 21
-`mvn -DskipTests package`, shell syntax checking and `git diff --check`.
-New tests use in-memory repositories and an in-process HTTP interceptor;
-they cover no-fill/partial IOC receipts, no market fallback, tick rounding,
-fee failures, immutable reserved quantity, independent reconciliation,
-foreign-lot rejection, frozen funding balances and missing-data risk reporting.
-A read-only Production fee probe returned SPOT taker `-0.001` (0.10% commission).
-No test order or provider fill is claimed by this local acceptance.
-
 Provider contracts: [OKX order and fee API](https://www.okx.com/docs-v5/),
 [OKX order types](https://www.okx.com/en-us/help/how-do-i-trade-with-different-order-types-eea).
 
@@ -273,9 +247,16 @@ because V1 intentionally leaves losing inventory open.
 
 The first DRA event warms indicators from exactly 90 days of contiguous OKX
 hourly bars. Historical warm-up bars also reconstruct arm, expiry, last signal
-and cooldown through `BtcDraBootstrapEntryStateReplayer`. They create no virtual
+and cooldown. They create no virtual
 lots, pending buys, live reservations or orders. The current bootstrap bar
 advances that seeded state, but remains ineligible for LIVE execution.
+
+The replay exists because of the first activation on 2026-07-26: discarding the
+historical arm and cooldown state turned an already confirmed daily close into a
+new signal and bought late. The alternative of requiring a false-to-true
+confirmation edge before every entry was rejected: on the frozen 2019-2026 input
+it lowered three-year total PnL at 250 USDT from +100.69 to +78.55 USDT and the
+one-lot out-of-sample result from +6.53 to -8.10 USDT.
 
 Evidence schema is `BTC_DRA_RUNTIME_EVIDENCE_V1`; state schema is
 `BTC_DRA_RUNTIME_STATE_V1`. Evidence stores the exact canonical state as a JSON
@@ -318,38 +299,5 @@ These limitations do not authorize changing the frozen V1 strategy:
    history before more LIVE strategies are added.
 3. Duplicate bar evaluation is guarded in process; strategy-plus-bar
    uniqueness is not yet a database contract for multi-instance evaluation.
-4. The broad historical test tree remains removed. The retained 14-test
-   bootstrap/execution-attempt contract suite must be extended whenever DRA
-   order, fill, ownership, or state behavior changes.
-
-## Production acceptance
-
-Deployment acceptance requires:
-
-1. owner 509 remains `LIVE` and `executionArmed=true` with `10/80/250 USDT`;
-2. positions `260/261/262` remain outside DRA and owner-509 takeover;
-3. OKX Native Grid `3767345250394603520` remains provider-managed and running;
-4. OCO execution safety has no new issue;
-5. catalog shows DRA as `LIVE`, configured mode `LIVE`, and
-   `draExecutionArmed=true`;
-6. live notional and maximum live exposure both equal exactly `30.00 USDT`;
-7. the first genuine DRA row has `bootstrap=true`, `catchUp=false`,
-   `orderSent=false`, no blocker, and a valid canonical-state hash;
-8. the next genuine row restores that state with `bootstrap=false`,
-   `catchUp=false`, `invalidStateRowsScanned=0`, and contiguous bar time.
-9. deployment, bootstrap, catch-up, and acceptance create no DRA live-signal
-   reservation and send no order;
-10. the first later qualifying signal may send exactly one 30 USDT buy; its
-    reservation, `clOrdId`, provider order id, fill, quantity, and fees must be
-    reconciled before economic acceptance is called complete.
-
-The first rows prove deployment and restart continuity only. Forward
-profitability requires later completed actual exits and cannot be inferred from
-historical backtest results.
-
-Historical Production checkpoint (2026-07-30): commit
-`ae47ef0609b6f86c7cfe2338c6d80a3135dc7e25`, active port `8084`, V4
-execution-attempt table present with zero initial rows, and first new-JVM
-natural bar accepted at evidence `28830` for
-`2026-07-30T05:00:00Z`. Position `263` remains the only DRA lot and has not
-sold.
+4. The Rust tests under `rust/` must be extended whenever DRA order, fill,
+   ownership, or state behavior changes.

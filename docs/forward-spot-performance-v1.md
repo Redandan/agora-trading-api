@@ -1,13 +1,7 @@
 # Forward spot performance evidence V1
 
-Status: deployed in `94fd6713` on 2026-10-02 at 13:49 UTC. The report is live;
-new natural observations and genuine future trades are separate evidence gates.
-Current runtime is `43355e9b`, the native-Grid diagnostic follow-up at 14:07 UTC.
-This document is not a profitability or scaling decision.
-
-
-> Deployment commits and test runs below refer to the retired Java service; the
-> report is ported to Rust (`rust/crates/app/src/report/performance.rs`).
+Read-only evidence report in `rust/crates/app/src/report/performance.rs`. It is
+not a profitability or scaling decision.
 
 ## Scope and authority
 
@@ -128,36 +122,9 @@ they do not enter the old runtime-evidence sidecar. Concurrent daily/hourly
 strategy events can be observed at slightly different instants; snapshots are
 explicitly observations rather than an atomic cross-strategy portfolio ledger.
 
-## Acceptance
+## Evidence still required
 
-Local acceptance: Java 21 `mvn test`, `mvn -DskipTests package`, and
-`git diff --check` passed on 2026-10-02. The retained suite ran 58 tests with
-zero failures/errors/skips; 19 cases are new or added for this change. The
-package build completed at 12:28 UTC. Focused fixtures cover quote/base/zero fees, unsupported
-fees, repeated/conflicting receipts, multi-lot sell allocation, residual dust,
-provider/stored PnL mismatch, partial realized + unrealized accounting,
-ownership isolation, duplicate/old bars, unavailable DB/executor, missing
-samples and capital changes. They use no Spring application startup, network,
-real credentials or database.
-
-The combined release reran 73 tests successfully; the live-inventory diagnostic
-follow-up reran 79 tests and Java 21 package successfully at 14:03 UTC. The
-retained production verifier confirmed the unchanged 10-tool registry and LIVE
-caps. At 13:55 UTC the new report returned zero forward samples and evaluations,
-with explicit missing-proof states rather than fabricated zero drawdown.
-
-At the natural 14:00 UTC close, both owners captured one valid snapshot at
-14:00:02 (bar open 13:00 UTC, OKX close 86,561). DRA recorded one fresh entry
-evaluation with zero candidates. Both snapshot streams have zero duplicates,
-invalid rows and internal missing hours. Open owned lots and utilization were
-zero; their recorded reference equity was 31.58057695 and 250 USDT respectively.
-These are labelled recorded-basis values, not verified account liquidation
-equity. Drawdown and mean utilization remain suppressed at sample count one.
-
-Forward evidence acceptance still requires two natural hourly samples plus
-the next natural owner-509 daily evaluation. A genuine
-future buy-to-sell lifecycle is required to establish live cash-flow coverage;
-do not create a test order or replay history to complete acceptance. Initial
-zero forward samples is expected, not a success claim. Fee-exact whole-account
-drawdown, historical repair, automatic owner-509 delayed-fee recovery and an
-equal-capital strategy comparison remain outside V1.
+A genuine future buy-to-sell lifecycle is required to establish live cash-flow
+coverage; do not create a test order or replay history to obtain it. Fee-exact
+whole-account drawdown, historical repair, automatic owner-509 delayed-fee
+recovery and an equal-capital strategy comparison are outside V1.

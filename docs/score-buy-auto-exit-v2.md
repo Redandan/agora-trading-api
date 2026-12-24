@@ -1,6 +1,7 @@
 # Score Buy Auto Exit V2
 
-> "Current Java" below means the implementation removed after `cc814122`.
+> "Java" in the research below means the retired implementation (last commit
+> `cc814122`).
 
 ## Decision
 
@@ -85,7 +86,7 @@ resolved.
 
 ## Runtime boundary
 
-The local implementation now:
+The runtime (`rust/crates/lane-509`):
 
 1. uses a V2-specific policy mode and evidence schema, leaving V1 evidence
    untouched;

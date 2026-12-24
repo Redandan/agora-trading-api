@@ -1,0 +1,251 @@
+[
+ {
+  "name": "getOwner509RuntimeStatus",
+  "description": "Read-only owner Strategy 509 runtime status. Confirms its daily Binance BTCUSDT signal scope, weighted OKX spot execution, and automatic per-lot profit exits. Never sends an order.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {},
+   "required": [],
+   "additionalProperties": false
+  },
+  "auth": {
+   "requiredLevel": "OPS",
+   "categories": [
+    "READ_TRADING",
+    "DIAGNOSTIC"
+   ],
+   "operationMode": "READ",
+   "riskLevel": "LOW",
+   "apiKeyRequired": true,
+   "localhostAllowed": false
+  }
+ },
+ {
+  "name": "getOkxNativeSpotGridStatus",
+  "description": "Read-only inventory of provider-managed OKX Spot Grid bots. Returns active bots and, when includeHistory=true, stopped/history bots. Active range observations compare timestamped OKX spot prices with each configured range; provider running state alone does not prove range activity. The runtime has no Grid create, amend, or stop capability and does not read the deprecated local bt_grid state machine. param: includeHistory optional default true",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "includeHistory": {
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "includeHistory"
+   ],
+   "additionalProperties": false
+  },
+  "auth": {
+   "requiredLevel": "OPS",
+   "categories": [
+    "READ_TRADING",
+    "ANALYTICS",
+    "DIAGNOSTIC"
+   ],
+   "operationMode": "READ",
+   "riskLevel": "LOW",
+   "apiKeyRequired": true,
+   "localhostAllowed": false
+  }
+ },
+ {
+  "name": "getExecutionSafetyStatus",
+  "description": "Read-only OCO execution safety status. Does not retry, cancel, modify, close, or place orders.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {},
+   "required": [],
+   "additionalProperties": false
+  },
+  "auth": {
+   "requiredLevel": "OPS",
+   "categories": [
+    "READ_TRADING",
+    "DIAGNOSTIC"
+   ],
+   "operationMode": "READ",
+   "riskLevel": "LOW",
+   "apiKeyRequired": true,
+   "localhostAllowed": false
+  }
+ },
+ {
+  "name": "getStrategyRuntimeCatalog",
+  "description": "Read-only strategy runtime catalog with persisted observations: source-specific latest closed bar, latest decision, owned inventory, current capital utilization, and pending DRA fees. Shows owner 509 LIVE, archived owner 508 V1, Donchian SHADOW, and the configured DRA 30 USDT LIVE canary; all unlisted database strategies are ARCHIVED. Missing evidence is explicit. No strategy, order, Grid, fund, or database state is changed.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {},
+   "required": [],
+   "additionalProperties": false
+  },
+  "auth": {
+   "requiredLevel": "OPS",
+   "categories": [
+    "READ_TRADING",
+    "DIAGNOSTIC",
+    "ANALYTICS"
+   ],
+   "operationMode": "READ",
+   "riskLevel": "LOW",
+   "apiKeyRequired": true,
+   "localhostAllowed": false
+  }
+ },
+ {
+  "name": "analyzeBtcDonchianShadowGoldenParity",
+  "description": "Read-only exact golden parity for BTC_DONCHIAN_20D_10D_V1. Replays the frozen OKX BTCUSDT 1h 2019-01-01..2026-07-13 window through the same runtime engine and compares normal/stress signal, virtual-order, and trade ledger hashes. Missing bars or any mismatch fail closed. It never sends an order, modifies OCO, sends Telegram, or performs backfill. params: symbol optional (BTCUSDT only).",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "symbol": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "symbol"
+   ],
+   "additionalProperties": false
+  },
+  "auth": {
+   "requiredLevel": "OPS",
+   "categories": [
+    "READ_TRADING",
+    "ANALYTICS",
+    "DIAGNOSTIC"
+   ],
+   "operationMode": "READ",
+   "riskLevel": "LOW",
+   "apiKeyRequired": true,
+   "localhostAllowed": false
+  }
+ },
+ {
+  "name": "getMcpRegistryVersion",
+  "description": "Read-only runtime and MCP registry identity. Reports the deployed version and whitelisted tool count without changing trading, Grid, OCO, funds, or database state.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {},
+   "required": [],
+   "additionalProperties": false
+  },
+  "auth": {
+   "requiredLevel": "OPS",
+   "categories": [
+    "READ_TRADING",
+    "DIAGNOSTIC"
+   ],
+   "operationMode": "READ",
+   "riskLevel": "LOW",
+   "apiKeyRequired": true,
+   "localhostAllowed": false
+  }
+ },
+ {
+  "name": "getOpenSpotPositions",
+  "description": "Read-only open BTC spot inventory with ownership and gross mark-to-market PnL plus a fail-closed daily/cumulative realized ledger. Exact-net coverage is reported only for reconciled provider receipts. Does not place, cancel, or modify orders.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {},
+   "required": [],
+   "additionalProperties": false
+  },
+  "auth": {
+   "requiredLevel": "OPS",
+   "categories": [
+    "READ_TRADING",
+    "DIAGNOSTIC"
+   ],
+   "operationMode": "READ",
+   "riskLevel": "LOW",
+   "apiKeyRequired": true,
+   "localhostAllowed": false
+  }
+ },
+ {
+  "name": "getOkxNativeSpotGridAcceptanceEvidence",
+  "description": "Read-only acceptance evidence for one OKX-native BTC-USDT Spot Grid bot. Reads active/history/detail, filled/live Grid sub-orders, and authenticated BTC-USDT fill history. It counts provider groupId buy/sell pairs and computes signed-fee quote cash flow only when terminal-state, fill coverage, fee currency, pagination, and residual-base checks are all proven. It never creates/stops a bot, sends an order, or changes DB state. param: algoId",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "algoId": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "algoId"
+   ],
+   "additionalProperties": false
+  },
+  "auth": {
+   "requiredLevel": "OPS",
+   "categories": [
+    "READ_TRADING",
+    "ANALYTICS",
+    "DIAGNOSTIC"
+   ],
+   "operationMode": "READ",
+   "riskLevel": "LOW",
+   "apiKeyRequired": true,
+   "localhostAllowed": false
+  }
+ },
+ {
+  "name": "getExchangeAccountSafetySnapshot",
+  "description": "Read-only OKX spot and funding account snapshot. Earn is intentionally excluded. Does not move funds or place orders.",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {},
+   "required": [],
+   "additionalProperties": false
+  },
+  "auth": {
+   "requiredLevel": "OPS",
+   "categories": [
+    "READ_TRADING",
+    "DIAGNOSTIC"
+   ],
+   "operationMode": "READ",
+   "riskLevel": "LOW",
+   "apiKeyRequired": true,
+   "localhostAllowed": false
+  }
+ },
+ {
+  "name": "getBtcDonchianShadowReadiness",
+  "description": "Read-only forward SHADOW readiness for BTC_DONCHIAN_20D_10D_V1. Requires exact golden parity, at least 30 non-bootstrap days, five independent normal entries and completed trades, non-negative stress economics, causal complete hourly evidence, and zero order-sent violations. No live implementation exists and READY is not authorization. params: symbol optional (BTCUSDT only).",
+  "inputSchema": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "symbol": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "symbol"
+   ],
+   "additionalProperties": false
+  },
+  "auth": {
+   "requiredLevel": "OPS",
+   "categories": [
+    "READ_TRADING",
+    "ANALYTICS",
+    "DIAGNOSTIC"
+   ],
+   "operationMode": "READ",
+   "riskLevel": "LOW",
+   "apiKeyRequired": true,
+   "localhostAllowed": false
+  }
+ }
+]

@@ -1,0 +1,7 @@
+[workspace]
+members = ["crates/core", "crates/adapters", "crates/app", "crates/notify", "crates/trade", "crates/lane-dra", "crates/lane-509", "crates/shadow"]
+resolver = "2"
+
+[profile.release]
+# Indicator and model arithmetic must match Java operation for operation.
+overflow-checks = true

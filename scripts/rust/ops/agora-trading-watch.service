@@ -1,0 +1,7 @@
+[Unit]
+Description=Trading service health check
+
+[Service]
+Type=oneshot
+User=ubuntu
+ExecStart=/home/ubuntu/agora-trading-ops/watch.sh

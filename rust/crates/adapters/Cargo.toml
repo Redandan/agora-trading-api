@@ -1,0 +1,20 @@
+[package]
+name = "agora-adapters"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Everything here reads. There is no order, transfer or database write code.
+[dependencies]
+agora-core = { path = "../core" }
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["alloc", "clock"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+hmac = "0.12"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "mysql"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
+tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"] }
+tracing = "0.1"

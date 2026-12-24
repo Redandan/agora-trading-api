@@ -1,0 +1,21 @@
+[package]
+name = "agora-shadow"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Read-only: it decides what the lanes would write, and never builds a broker.
+[dependencies]
+agora-core = { path = "../core" }
+agora-adapters = { path = "../adapters" }
+agora-lane-509 = { path = "../lane-509" }
+agora-lane-dra = { path = "../lane-dra" }
+chrono = { version = "0.4", default-features = false, features = ["alloc", "clock"] }
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "mysql"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "fs"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+agora-trade = { path = "../trade", features = ["testkit"] }

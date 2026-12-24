@@ -1,0 +1,32 @@
+[package]
+name = "agora-app"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "agora-trading-api"
+path = "src/main.rs"
+
+[dependencies]
+agora-core = { path = "../core" }
+agora-adapters = { path = "../adapters" }
+agora-notify = { path = "../notify" }
+agora-trade = { path = "../trade" }
+agora-lane-dra = { path = "../lane-dra" }
+agora-lane-509 = { path = "../lane-509" }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "mysql"] }
+axum = "0.8"
+chrono = { version = "0.4", default-features = false, features = ["alloc", "clock"] }
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync", "time", "net", "fs"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+agora-trade = { path = "../trade", features = ["testkit"] }
+axum = "0.8"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+tokio-tungstenite = "0.28"

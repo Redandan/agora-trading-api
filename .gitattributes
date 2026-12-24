@@ -2,3 +2,5 @@
 *.awk text eol=lf
 *.ps1 text eol=crlf
 docs/tradingview/*.csv text eol=lf
+rust/fixtures/** text eol=lf
+scripts/rust/ops/* text eol=lf

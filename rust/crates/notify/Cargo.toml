@@ -1,0 +1,16 @@
+[package]
+name = "agora-notify"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# The only way a message leaves the service. No trading or database code.
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["alloc", "clock"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde_json = "1"
+tracing = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "io-util"] }

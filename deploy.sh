@@ -22,6 +22,12 @@ EXPECTED_TRADING_DATABASE="${EXPECTED_TRADING_DATABASE:-agora_market}"
 
 cd "$APP_DIR"
 
+# Created at the Rust cutover: starting Java again could order twice.
+if [ -e .rust-active ]; then
+  echo "[deploy] .rust-active exists: the Rust service is live; see docs/rust-cutover-runbook.md" >&2
+  exit 1
+fi
+
 load_env_file() {
   local file="$1"
   local line key value

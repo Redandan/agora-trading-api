@@ -1,0 +1,7 @@
+[Unit]
+Description=Alert that the trading service gave up restarting
+
+[Service]
+Type=oneshot
+User=ubuntu
+ExecStart=/home/ubuntu/agora-trading-ops/notify.sh "【交易服務異常】連續啟動失敗，已停止重試，需要人工處理。"

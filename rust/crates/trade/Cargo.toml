@@ -1,0 +1,27 @@
+[package]
+name = "agora-trade"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+# In-process fake OKX and a throwaway MySQL schema, for tests only.
+testkit = ["dep:axum"]
+
+# The only crate that can place an order.
+[dependencies]
+agora-core = { path = "../core" }
+agora-adapters = { path = "../adapters" }
+axum = { version = "0.8", optional = true }
+base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["alloc", "clock"] }
+hmac = "0.12"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "mysql"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net"] }
+tracing = "0.1"
+
+[dev-dependencies]
+agora-trade = { path = ".", features = ["testkit"] }

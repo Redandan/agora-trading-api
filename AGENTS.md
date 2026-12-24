@@ -1,6 +1,18 @@
 # agora-trading-api Codex Guidance
 
 This repository is production-sensitive and owns the split Trading runtime.
+## Current production (since 2026-12-23 16:33 UTC)
+
+Production runs the **Rust** service in `rust/`, managed by systemd
+(`scripts/rust/ops/`), not the Java application. It was cut over at `c3818aed`
+with the Java OKX key. The Java code stays in the repository for rollback only.
+
+- Operate, update and roll back with `docs/rust-cutover-runbook.md`.
+- Do not start Java, run `deploy.sh`/`deploy_ssh.ps1`, or remove `.rust-active`
+  while Rust is enabled: both would order with the same key.
+- A Java change does not reach production. Behavior changes belong in `rust/`.
+- Do not judge the Rust service with `scripts/verify_server.sh`.
+
 Read these files before non-trivial analysis or edits:
 
 - `SERVICE_BOUNDARY.md` for service ownership and cross-service dependency

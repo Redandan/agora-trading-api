@@ -251,15 +251,27 @@ async fn safety_text(app: &App) -> Option<String> {
         .ok()
 }
 
-/// The overview keeps going when one of its sources fails.
-pub async fn current_situation(app: &App) -> String {
+/// Positions, execution safety, catalog and grid; a source that fails is left empty.
+async fn situation_sources(app: &App) -> [String; 4] {
     let inventory = positions::open_positions(&app.db, &app.okx)
         .await
         .unwrap_or_default();
     let safety = safety_text(app).await.unwrap_or_default();
     let strategies = catalog::catalog(&app.db, &app.config).await;
     let grids = grid::status(&app.okx, false).await.unwrap_or_default();
+    [inventory, safety, strategies, grids]
+}
+
+/// The overview keeps going when one of its sources fails.
+pub async fn current_situation(app: &App) -> String {
+    let [inventory, safety, strategies, grids] = situation_sources(app).await;
     situation::format(&inventory, &safety, &strategies, &grids)
+}
+
+/// The same facts as a few lines for the daily notification.
+pub async fn brief_situation(app: &App) -> Vec<String> {
+    let [inventory, safety, strategies, grids] = situation_sources(app).await;
+    situation::brief(&inventory, &safety, &strategies, &grids)
 }
 
 async fn reports(app: &App, report: &str, query: Option<&str>, headers: &HeaderMap) -> Response {

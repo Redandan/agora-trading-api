@@ -61,7 +61,7 @@ pub fn trend(closes: &[f64]) -> Option<String> {
     };
     let off = |average: f64| (last / average - 1.0) * 100.0;
     Some(format!(
-        "BTC 日線趨勢：{label}（距 50 日均線 {:+.1}%、200 日均線 {:+.1}%）",
+        "BTC {label}（距 50 日均線 {:+.1}%、200 日 {:+.1}%）",
         off(short),
         off(long)
     ))
@@ -93,7 +93,15 @@ fn fresh(supply: &[(i64, f64)], now: DateTime<Utc>) -> bool {
         .is_some_and(|(at, _)| now.timestamp() - at < STALE_SECONDS)
 }
 
-/// One line for the daily summary.
+/// The daily summary's line: the week is the move worth a look.
+fn weekly_line(supply: &[(i64, f64)], now: DateTime<Utc>) -> String {
+    match change(supply, 7).filter(|_| fresh(supply, now)) {
+        Some(value) => format!("USDT 流通量 7 日 {value:+.2}%"),
+        None => "USDT 流通量：沒有最新資料".into(),
+    }
+}
+
+/// The figures under a large-move notice.
 fn supply_line(supply: &[(i64, f64)], now: DateTime<Utc>) -> String {
     if !fresh(supply, now) {
         return "USDT 流通量：沒有最新資料".into();
@@ -232,7 +240,7 @@ impl Service {
             }
         };
         let trend = trend(&closes).unwrap_or_else(|| "BTC 日線趨勢：資料不足".into());
-        vec![supply_line(&self.reading().supply, now), trend]
+        vec![trend, weekly_line(&self.reading().supply, now)]
     }
 }
 

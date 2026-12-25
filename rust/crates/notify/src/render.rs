@@ -24,55 +24,49 @@ fn layout(kind: Kind, title: &str, lines: &[String], at: DateTime<Utc>) -> Strin
     format!("{mark}{title}\n{body}更新：{}", taipei(at))
 }
 
+/// One line, plus the alerts somebody switched off or muted. Advice is not an alert: it
+/// is off by its own setting.
 pub fn startup(version: &str, disabled: &BTreeSet<Kind>, muted: bool, at: DateTime<Utc>) -> String {
-    let mut lines = vec![format!("版本：{version}")];
-    lines.extend(Kind::ALL.iter().map(|kind| {
-        let state = if disabled.contains(kind) {
-            "關"
-        } else if muted && kind.severity() != Severity::Critical {
-            "靜音"
-        } else {
-            "開"
-        };
-        format!("{}：{state}", kind.name())
-    }));
-    layout(Kind::Startup, "交易服務已啟動", &lines, at)
+    let short: String = version.chars().take(8).collect();
+    let mut lines = Vec::new();
+    let off: Vec<&str> = Kind::ALL
+        .iter()
+        .filter(|kind| **kind != Kind::Advice && disabled.contains(kind))
+        .map(|kind| kind.name())
+        .collect();
+    if !off.is_empty() {
+        lines.push(format!("已關閉：{}", off.join("、")));
+    }
+    if muted {
+        lines.push("靜音中：只送緊急通知".into());
+    }
+    let title = format!("交易服務已啟動（{short}）");
+    layout(Kind::Startup, &title, &lines, at)
 }
 
-/// `counts` are the outbox totals of the last 24 hours.
-pub fn daily_summary(
-    situation: &str,
-    market: &[String],
-    counts: &[(String, i64)],
-    at: DateTime<Utc>,
-) -> String {
+/// `overview` is already short; only a delivery problem is added. `counts` are the outbox
+/// totals of the last 24 hours.
+pub fn daily_summary(overview: &[String], counts: &[(String, i64)], at: DateTime<Utc>) -> String {
     let count = |name: &str| {
         counts
             .iter()
             .find(|(status, _)| status == name)
             .map_or(0, |(_, n)| *n)
     };
-    let mut lines = vec![format!(
-        "過去 24 小時通知：送出 {}、抑制 {}、失敗 {}、結果不明 {}",
-        count("SENT"),
-        count("SUPPRESSED"),
-        count("FAILED"),
-        count("UNKNOWN")
-    )];
-    lines.extend_from_slice(market);
-    let tail = layout(Kind::DailySummary, "每日摘要", &lines, at);
-    // The notification counts matter most, so only the overview is cut.
-    let room = crate::MESSAGE_LIMIT.saturating_sub(tail.chars().count() + 8);
-    let overview: String = if situation.chars().count() > room {
-        situation
-            .chars()
-            .take(room.saturating_sub(1))
-            .chain(['…'])
-            .collect()
-    } else {
-        situation.to_string()
-    };
-    format!("{tail}\n\n{overview}")
+    let zone = FixedOffset::east_opt(8 * 3600).expect("fixed offset");
+    let mut lines = vec![format!("{} 摘要", at.with_timezone(&zone).format("%m/%d"))];
+    let (failed, unknown) = (count("FAILED"), count("UNKNOWN"));
+    if failed + unknown > 0 {
+        lines.push(format!(
+            "注意：過去 24 小時通知失敗 {failed}、結果不明 {unknown}"
+        ));
+    }
+    lines.extend_from_slice(overview);
+    lines
+        .join("\n")
+        .chars()
+        .take(crate::MESSAGE_LIMIT)
+        .collect()
 }
 
 pub fn stablecoin_flow(seen: &str, detail: &str, at: DateTime<Utc>) -> String {

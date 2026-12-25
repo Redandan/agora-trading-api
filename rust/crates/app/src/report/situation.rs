@@ -373,8 +373,8 @@ fn append_grid(out: &mut String, grid: &Value) {
     }
 }
 
-/// A section that could not be read is passed as an empty string.
-pub fn format(positions: &str, safety_report: &str, catalog: &str, grid: &str) -> String {
+/// The inventory header and the rows and texts the sections are built from.
+fn read<'a>(positions: &'a str, catalog: &'a str) -> (Fields, Sources<'a>) {
     let inventory = positions.split("\n\n").next().unwrap_or("");
     let header = fields(inventory);
     let rows: Vec<Fields> = inventory
@@ -390,6 +390,137 @@ pub fn format(positions: &str, safety_report: &str, catalog: &str, grid: &str) -
         catalog,
         observations: json_after(catalog, "STRATEGY_RUNTIME_OBSERVATIONS\n"),
     };
+    (header, sources)
+}
+
+/// `N 筆 pnl USDT（percent%）` for the lots in one management state.
+fn brief_position(rows: &[&Fields]) -> String {
+    if rows.is_empty() {
+        return "無持倉".into();
+    }
+    let sum = |key: &str| {
+        rows.iter()
+            .try_fold(Dec::zero(), |total, row| Some(total.add(&field(row, key)?)))
+    };
+    let unresolved = rows
+        .iter()
+        .any(|r| r.get("executionUnresolved").is_none_or(|v| v != "false"));
+    let Some(pnl) = sum("grossUnrealizedPnl").filter(|_| !unresolved) else {
+        return format!("{} 筆，浮盈虧待確認", rows.len());
+    };
+    let percent = sum("entryCost")
+        .filter(|cost| cost.signum() > 0)
+        .and_then(|cost| pnl.mul(&Dec::int(100)).div(&cost, 4, Rounding::HalfUp))
+        .map_or_else(String::new, |p| format!("（{}%）", signed(Some(&p), 1)));
+    format!("{} 筆 {} USDT{percent}", rows.len(), signed(Some(&pnl), 2))
+}
+
+/// What needs a look, then one line of figures per holding. Nothing that reads the same
+/// every day.
+pub fn brief(positions: &str, safety_report: &str, catalog: &str, grid: &str) -> Vec<String> {
+    let (_, sources) = read(positions, catalog);
+    let mut notes = Vec::new();
+    let mut figures = Vec::new();
+    let safety = safety(safety_report);
+    if safety.contains("有待處理異常") {
+        notes.push("有待處理的訂單或持倉異常".to_string());
+    } else if safety.contains("資料未取得") {
+        notes.push("執行檢查資料未取得".to_string());
+    }
+    if !sources.inventory_complete {
+        notes.push("持倉資料未完整取得".to_string());
+    }
+    let state = |row: &Fields| row.get("managementState").cloned().unwrap_or_default();
+    let owned = |states: &[&str]| -> Vec<&Fields> {
+        sources
+            .rows
+            .iter()
+            .filter(|r| states.contains(&state(r).as_str()))
+            .collect()
+    };
+    let switches = fields(catalog);
+    for (name, contract, held, armed) in [
+        ("509", TV, "TV509_OWNED", "owner509ExecutionArmed"),
+        ("DRA", DRA, "DRA_V1_OWNED", "draExecutionArmed"),
+    ] {
+        let running = mode(catalog, contract);
+        if running != "實盤" {
+            notes.push(format!("{name} 目前是{running}"));
+        }
+        if switches.get(armed).is_none_or(|v| v != "true") {
+            notes.push(format!("{name} 新買入未啟用"));
+        }
+        if as_text(&lane(&sources.observations, contract)["marketDataStatus"]) != "CURRENT" {
+            notes.push(format!("{name} 行情未更新"));
+        }
+        if sources.inventory_complete {
+            figures.push(format!("{name}：{}", brief_position(&owned(&[held]))));
+        }
+    }
+    let legacy = owned(&["ADOPTED_FROM_OCO", "NATIVE_BTC_BASE"]);
+    if sources.inventory_complete && !legacy.is_empty() {
+        figures.push(format!("舊持倉：{}", brief_position(&legacy)));
+    }
+    let known = [
+        "TV509_OWNED",
+        "DRA_V1_OWNED",
+        "ADOPTED_FROM_OCO",
+        "NATIVE_BTC_BASE",
+    ];
+    let other = sources.rows.len() - owned(&known).len();
+    if other > 0 {
+        notes.push(format!("另有 {other} 筆待核對持倉"));
+    }
+    brief_grid(&json_after(grid, ""), &mut notes, &mut figures);
+    notes
+        .into_iter()
+        .map(|note| format!("注意：{note}"))
+        .chain(figures)
+        .collect()
+}
+
+fn brief_grid(grid: &Value, notes: &mut Vec<String>, figures: &mut Vec<String>) {
+    let active = grid["active"].as_array();
+    let Some(active) = active.filter(|a| grid["activeCount"].as_u64() == Some(a.len() as u64))
+    else {
+        notes.push("網格資料未取得".into());
+        return;
+    };
+    if active.is_empty() {
+        figures.push("網格：沒有運行中".into());
+        return;
+    }
+    for bot in active.iter().take(3) {
+        let range = grid["rangeObservations"]
+            .as_array()
+            .and_then(|list| {
+                list.iter()
+                    .find(|r| as_text(&r["algoId"]) == as_text(&bot["algoId"]))
+            })
+            .unwrap_or(&Value::Null);
+        let bound = |key: &str| money(node_number(&bot[key]).as_ref(), 0);
+        if as_text(&bot["state"]) != "running" {
+            notes.push("網格狀態待確認".into());
+        }
+        match as_text(&range["rangeStatus"]).as_str() {
+            "WITHIN_RANGE" => {}
+            "BELOW_RANGE" => notes.push(format!("網格價格低於下界 {}", bound("minPx"))),
+            "ABOVE_RANGE" => notes.push(format!("網格價格高於上界 {}", bound("maxPx"))),
+            _ => notes.push("網格區間狀態待確認".into()),
+        }
+        figures.push(format!(
+            "網格：{} USDT",
+            signed(node_number(&bot["totalPnl"]).as_ref(), 2)
+        ));
+    }
+    if active.len() > 3 {
+        figures.push("另有網格未展開".into());
+    }
+}
+
+/// A section that could not be read is passed as an empty string.
+pub fn format(positions: &str, safety_report: &str, catalog: &str, grid: &str) -> String {
+    let (header, sources) = read(positions, catalog);
     let mut out = format!(
         "【BTC 策略運行總覽】\n持倉資料：{}（台灣時間）\n{}",
         taipei(header.get("asOf").map(String::as_str)),
@@ -455,4 +586,48 @@ pub fn format(positions: &str, safety_report: &str, catalog: &str, grid: &str) -
     out.push_str("\n\n口徑：現貨浮盈虧未含完整買賣費用；網格為交易所估算，仍會變動。");
     out.push_str("\n各項不合併為全帳戶淨利；模擬結果不計入實盤收益。");
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_brief_names_what_needs_a_look_and_one_line_per_holding() {
+        let positions = "count=2\n\
+            - id=1 managementState=TV509_OWNED executionUnresolved=false entryCost=20 grossUnrealizedPnl=-6\n\
+            - id=2 managementState=TV509_OWNED executionUnresolved=false entryCost=20 grossUnrealizedPnl=-4";
+        let catalog = format!(
+            "owner509ExecutionArmed=true draExecutionArmed=true\n- {TV} mode=LIVE\n- {DRA} mode=LIVE\n\
+             STRATEGY_RUNTIME_OBSERVATIONS\n{{\"strategies\":[\
+             {{\"contract\":\"{TV}\",\"marketDataStatus\":\"CURRENT\"}},\
+             {{\"contract\":\"{DRA}\",\"marketDataStatus\":\"CURRENT\"}}]}}"
+        );
+        let grid = r#"{"activeCount":1,"active":[{"algoId":"1","state":"running","minPx":"73200","totalPnl":"-4.9328"}],"rangeObservations":[{"algoId":"1","rangeStatus":"BELOW_RANGE"}]}"#;
+        assert_eq!(
+            brief(positions, "status=OK issues=0", &catalog, grid),
+            [
+                "注意：網格價格低於下界 73,200",
+                "509：2 筆 -10.00 USDT（-25.0%）",
+                "DRA：無持倉",
+                "網格：-4.93 USDT",
+            ]
+        );
+    }
+
+    #[test]
+    fn missing_sources_are_named_rather_than_shown_as_zero() {
+        let lines = brief("", "", "", "");
+        assert!(
+            lines.iter().all(|line| line.starts_with("注意：")),
+            "{lines:?}"
+        );
+        for expected in ["持倉資料未完整取得", "執行檢查資料未取得", "網格資料未取得"]
+        {
+            assert!(
+                lines.iter().any(|line| line.contains(expected)),
+                "{expected}"
+            );
+        }
+    }
 }

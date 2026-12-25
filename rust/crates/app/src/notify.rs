@@ -155,13 +155,13 @@ async fn daily_summary(app: &App, notifier: &Notifier<Sender>, now: DateTime<Utc
     if !matches!(notifier.outbox().latest(&key), Ok(None)) {
         return;
     }
-    let situation = crate::http::current_situation(app).await;
+    let mut overview = crate::http::brief_situation(app).await;
     let counts = notifier
         .outbox()
         .counts(now - chrono::Duration::hours(24))
         .unwrap_or_default();
-    let market = app.signals.summary(&app.db, now).await;
-    let text = render::daily_summary(&situation, &market, &counts, now);
+    overview.extend(app.signals.summary(&app.db, now).await);
+    let text = render::daily_summary(&overview, &counts, now);
     log_failure(
         "daily summary",
         notifier.submit(&Notice::new(Kind::DailySummary, key, text, now)),

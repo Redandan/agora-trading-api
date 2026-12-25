@@ -71,6 +71,27 @@ impl Env {
         self.process().on_closed_bar(&kline).await
     }
 
+    /// [`Env::bar`] with the trailing exit switched on.
+    async fn trailing_bar(&self, hours: i64) -> BarReport {
+        let kline = self.arrive(entry_bar() + HOUR(hours)).await;
+        let config = Config {
+            trailing_exit: true,
+            ..live_config()
+        };
+        lane(&self.store, &self.fake, &self.now, config)
+            .on_closed_bar(&kline)
+            .await
+    }
+
+    /// Rewrites the close of a stored bar.
+    async fn close(&self, hours: i64, price: &str) {
+        self.sql(&format!(
+            "UPDATE md_kline SET close_price = {price} WHERE open_time = '{}'",
+            stamp(entry_bar() + HOUR(hours))
+        ))
+        .await;
+    }
+
     fn price(&self, price: &str) {
         self.fake.state().price = Dec::lit(price);
     }
@@ -329,6 +350,40 @@ async fn an_open_lot_without_a_price_is_reported_and_kept() {
     let report = env.bar(1).await;
     assert!(report.exit_price_unavailable);
     assert_eq!(env.attempts().await, [BUY_DONE]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs AGORA_TEST_MYSQL"]
+async fn the_trailing_exit_sells_on_the_fall_from_a_stored_peak() {
+    let env = Env::new("trailing_fall").await;
+    env.open_lot().await;
+    env.price("130000");
+    env.trailing_bar(1).await;
+    env.close(1, "130000").await;
+    env.price("120000");
+    env.trailing_bar(2).await;
+    assert_eq!(env.attempts().await, [BUY_DONE]);
+    env.price("116000");
+    env.trailing_bar(3).await;
+    assert_eq!(env.attempts().await, [BUY_DONE, SELL_DONE]);
+    assert!(env.lots().await[0].contains("DRA_AUTO_NET_PROFIT"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs AGORA_TEST_MYSQL"]
+async fn the_trailing_exit_holds_below_its_floor_and_sells_above_it() {
+    let env = Env::new("trailing_floor").await;
+    env.open_lot().await;
+    env.price("106000");
+    env.trailing_bar(1).await;
+    env.close(1, "106000").await;
+    // Gapped under the least profit: kept, never sold at a loss.
+    env.price("99000");
+    env.trailing_bar(2).await;
+    assert_eq!(env.attempts().await, [BUY_DONE]);
+    env.price("102000");
+    env.trailing_bar(3).await;
+    assert_eq!(env.attempts().await, [BUY_DONE, SELL_DONE]);
 }
 
 #[tokio::test(flavor = "multi_thread")]

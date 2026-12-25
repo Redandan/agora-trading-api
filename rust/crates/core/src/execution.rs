@@ -213,6 +213,33 @@ pub fn minimum_sell_price(
     tick_size: &Dec,
     taker_fee_rate: &Dec,
 ) -> Result<Dec, Invalid> {
+    minimum_sell_price_for(
+        effective_entry,
+        tick_size,
+        taker_fee_rate,
+        &dra::net_profit_trigger(),
+    )
+}
+
+/// Whether the trailing exit sells now. It starts once the net return at the peak reached
+/// the profit trigger, then sells on a fall from that peak or on the way back to
+/// [`dra::trailing_exit_net`].
+pub fn trailing_exit_due(quantity: &Dec, effective_entry: &Dec, price: &Dec, peak: &Dec) -> bool {
+    let at = |value: &Dec| estimated_net_return(quantity, effective_entry, value);
+    if at(peak).compare(&dra::net_profit_trigger()).is_lt() {
+        return false;
+    }
+    let fallen = peak.mul(&Dec::int(1).sub(&dra::trailing_fall()));
+    price.compare(&fallen).is_le() || at(price).compare(&dra::trailing_exit_net()).is_le()
+}
+
+/// [`minimum_sell_price`] for another net return than the profit trigger.
+pub fn minimum_sell_price_for(
+    effective_entry: &Dec,
+    tick_size: &Dec,
+    taker_fee_rate: &Dec,
+    net_return: &Dec,
+) -> Result<Dec, Invalid> {
     let invalid = "INVALID_PROFIT_PRICE_INPUT";
     ensure(
         effective_entry.is_positive()
@@ -228,7 +255,7 @@ pub fn minimum_sell_price(
         .mul(&Dec::int(1).sub(&dra::slippage_rate()))
         .mul(tick_size);
     let ticks = effective_entry
-        .mul(&Dec::int(1).add(&dra::net_profit_trigger()))
+        .mul(&Dec::int(1).add(net_return))
         .div(&denominator, 0, Rounding::Ceiling)
         .ok_or(Invalid(invalid))?;
     Ok(ticks.mul(tick_size))

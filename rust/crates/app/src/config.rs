@@ -272,6 +272,7 @@ impl Config {
             runtime_evidence_enabled: evidence,
             okx_enabled: self.okx.enabled,
             okx_private_credentials: credentials,
+            trailing_exit: flag("TRADING_BTC_DRA_TRAILING_EXIT_ENABLED")?,
         };
         if dra.mode != agora_lane_dra::Mode::Off && !evidence {
             tracing::warn!(

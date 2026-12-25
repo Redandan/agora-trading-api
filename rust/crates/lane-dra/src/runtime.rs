@@ -655,6 +655,20 @@ impl Lane<'_> {
     }
 
     fn execution_contract(&self) -> Result<Value, LaneError> {
+        let mut contract = self.base_execution_contract()?;
+        if self.config.trailing_exit {
+            contract["trailingExit"] = json!({
+                "armedAtNetReturn": number(&dra::net_profit_trigger()),
+                "fallFromPeak": number(&dra::trailing_fall()),
+                "exitAtNetReturn": number(&dra::trailing_exit_net()),
+                "minimumFillNetReturn": number(&dra::min_realized_net_profit()),
+                "peakBasis": "HIGHEST_HOURLY_CLOSE_SINCE_SIGNAL_OR_CURRENT_QUOTE",
+            });
+        }
+        Ok(contract)
+    }
+
+    fn base_execution_contract(&self) -> Result<Value, LaneError> {
         let notional = self.config.new_buy_notional()?;
         let trigger = dra::net_profit_trigger();
         Ok(Value::Object(object([

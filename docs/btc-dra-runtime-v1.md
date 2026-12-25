@@ -301,3 +301,15 @@ These limitations do not authorize changing the frozen V1 strategy:
    uniqueness is not yet a database contract for multi-instance evaluation.
 4. The Rust tests under `rust/` must be extended whenever DRA order, fill,
    ownership, or state behavior changes.
+
+## Trailing exit (off by default)
+
+`TRADING_BTC_DRA_TRAILING_EXIT_ENABLED=true` changes only the live exit of the DRA lot:
+
+- nothing is sold until the peak since the buy reached +5% net;
+- it then sells when the price is 10% under that peak, or back down to +2% net;
+- the order never fills below +1% net, so a price that gaps under that keeps the lot;
+- the peak is the highest stored hourly close since the signal bar, or the current price.
+
+Entry signals, the virtual reference lots and owner 509 are unchanged. An open lot takes
+the rule from the next hourly evaluation after a restart with the switch on.

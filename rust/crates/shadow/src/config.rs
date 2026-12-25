@@ -100,6 +100,8 @@ impl Settings {
             runtime_evidence_enabled: runtime_evidence,
             okx_enabled,
             okx_private_credentials: okx_credentials,
+            // The replay compares against the fixed profit exit.
+            trailing_exit: false,
         };
         Ok(Settings {
             db: Db::connect(options, 2),

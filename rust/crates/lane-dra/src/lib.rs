@@ -49,6 +49,9 @@ pub struct Config {
     pub live_max_signal_age_minutes: i64,
     /// `trading.btc-dra.risk-mode`
     pub risk_mode: RiskMode,
+    /// `trading.btc-dra.trailing-exit-enabled`: after the profit trigger, hold until the
+    /// price falls from its peak instead of selling at once.
+    pub trailing_exit: bool,
     /// `trading.runtime-evidence.enabled`
     pub runtime_evidence_enabled: bool,
     /// `trading.okx.enabled`
@@ -65,6 +68,7 @@ impl Default for Config {
             max_live_exposure_usdt: Dec::lit("30.00"),
             live_max_signal_age_minutes: 15,
             risk_mode: RiskMode::Aggressive,
+            trailing_exit: false,
             runtime_evidence_enabled: false,
             okx_enabled: false,
             okx_private_credentials: false,

@@ -47,6 +47,15 @@ pub fn net_profit_trigger() -> Dec {
 pub fn min_realized_net_profit() -> Dec {
     Dec::lit("0.0100")
 }
+/// Trailing exit: sell once the price is this far under its peak since the buy.
+pub fn trailing_fall() -> Dec {
+    Dec::lit("0.10")
+}
+/// Trailing exit: also sell once the net return is back down to this, so that the order
+/// still clears [`min_realized_net_profit`].
+pub fn trailing_exit_net() -> Dec {
+    Dec::lit("0.0200")
+}
 
 #[derive(Clone, Debug)]
 pub struct Bar {

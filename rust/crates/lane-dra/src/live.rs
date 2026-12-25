@@ -2,7 +2,9 @@
 
 use agora_core::dec::{Dec, Rounding};
 use agora_core::dra::{self, Event};
-use agora_core::execution::{dra_buy_client_order_id, estimated_net_return, minimum_sell_price};
+use agora_core::execution::{
+    dra_buy_client_order_id, estimated_net_return, minimum_sell_price_for, trailing_exit_due,
+};
 use agora_core::lifecycle::{required_exit_price, Side, State};
 use agora_core::position::DRA_V1_POSITION_PREFIX;
 use agora_core::time::{java_json, TimeDelta};
@@ -651,6 +653,27 @@ impl<'a, B: Broker> Run<'a, B> {
         Ok(())
     }
 
+    /// The highest hourly close since the lot was bought, or the price now if higher.
+    /// Read from the stored bars each time, so a restart loses nothing.
+    async fn peak_since(&self, lot: &Lot, price: &Dec) -> Result<Dec, LaneError> {
+        // `bar_open_time` is the signal bar; the buy opens the hour after it.
+        let row = sqlx::query(
+            "SELECT /*+ SET_VAR(use_secondary_engine=OFF) */ CAST(MAX(close_price) AS CHAR) \
+             AS peak FROM md_kline WHERE symbol = ? AND interval_code = ? AND source = ? \
+             AND open_time > ?",
+        )
+        .bind(dra::SYMBOL)
+        .bind(dra::INTERVAL)
+        .bind(dra::SOURCE)
+        .bind(stamp(lot.bar_open_time))
+        .fetch_one(self.context.store.pool())
+        .await?;
+        Ok(match sql::dec(&row, "peak")? {
+            Some(highest) if highest.compare(price).is_gt() => highest,
+            _ => price.clone(),
+        })
+    }
+
     async fn eligible_exit(&mut self) -> Result<bool, LaneError> {
         let context = self.context;
         let outstanding = attempts::find_outstanding(&context.store, Side::Sell).await?;
@@ -695,9 +718,19 @@ impl<'a, B: Broker> Run<'a, B> {
             }
         };
         let net_return = estimated_net_return(traded, entry, &price);
-        if net_return.compare(&dra::net_profit_trigger()).is_lt() {
-            return Ok(false);
-        }
+        // `floor` is the least net return the order may fill at.
+        let (floor, peak) = if self.context.config.trailing_exit {
+            let peak = self.peak_since(lot, &price).await?;
+            if !trailing_exit_due(traded, entry, &price, &peak) {
+                return Ok(false);
+            }
+            (dra::min_realized_net_profit(), Some(peak))
+        } else {
+            if net_return.compare(&dra::net_profit_trigger()).is_lt() {
+                return Ok(false);
+            }
+            (dra::net_profit_trigger(), None)
+        };
         let rules = match broker.instrument_rules(SYMBOL).await {
             Ok(rules) => rules,
             Err(error) => {
@@ -728,7 +761,7 @@ impl<'a, B: Broker> Run<'a, B> {
                 .as_ref()
                 .ok_or_else(|| "INVALID_PROFIT_PRICE_INPUT".to_string())
                 .and_then(|tick| {
-                    minimum_sell_price(entry, tick, &rate).map_err(|e| e.0.to_string())
+                    minimum_sell_price_for(entry, tick, &rate, &floor).map_err(|e| e.0.to_string())
                 })
                 .map(|minimum| (rate, minimum)),
             Err(error) => Err(error.0),
@@ -807,6 +840,9 @@ impl<'a, B: Broker> Run<'a, B> {
         put(&mut values, "minimumSellPrice", number(&minimum));
         put(&mut values, "observedTakerFeeRate", number(&fee_rate));
         put(&mut values, "estimatedNetReturn", number(&net_return));
+        if let Some(peak) = &peak {
+            put(&mut values, "trailingPeakPrice", number(peak));
+        }
         if attempt.requested_base_quantity.as_ref() != Some(&quantity) {
             self.failure(
                 "DRA_RESERVED_SELL_QUANTITY_MISMATCH",

@@ -135,6 +135,21 @@ fn net_exit_return_is_after_both_sell_costs() {
 }
 
 #[test]
+fn the_trailing_exit_waits_for_a_fall_and_never_starts_below_the_trigger() {
+    let due = |price, peak| trailing_exit_due(&d("1"), &d("100"), &d(price), &d(peak));
+    // The peak never reached 5% net: no exit, however far the price falls.
+    assert!(!due("90", "104"));
+    // Armed, still near the peak.
+    assert!(!due("130", "130"));
+    assert!(!due("117.01", "130"));
+    // Ten percent under the peak.
+    assert!(due("117", "130"));
+    // A small rise: back to 2% net is reached before a ten percent fall.
+    assert!(!due("103", "106"));
+    assert!(due("102", "106"));
+}
+
+#[test]
 fn tick_rounding_never_lets_execution_slip_below_the_net_profit_floor() {
     let cost = d("84763.21948371");
     let target = cost.mul(&d("1.05"));

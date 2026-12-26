@@ -9,7 +9,8 @@ use std::process::ExitCode;
 const USAGE: &str =
     "usage: agora-research parity|ledger|live-contract --input <sealed.tsv> --output <new path>\n\
      agora-research usdt-flow --supply <json> --prices <klines> [--days N] [--buy PCT] [--sell PCT] \
-     [--from DATE] [--to DATE] [--split DATE] [--cost FRACTION] [--lag DAYS]";
+     [--from DATE] [--to DATE] [--split DATE] [--cost FRACTION] [--lag DAYS] \
+     [--stop PCT] [--trend DAYS]";
 
 /// `usdt-flow` prints its report and writes nothing.
 fn usdt_flow(args: &[String]) -> Result<String> {
@@ -41,6 +42,8 @@ fn usdt_flow(args: &[String]) -> Result<String> {
         sell: parsed(take("--sell"), 0.0)?,
         cost: parsed(take("--cost"), 0.0015)?,
         lag: parsed(take("--lag"), 0)?,
+        stop: parsed(take("--stop"), 0.0)?,
+        trend: parsed(take("--trend"), 0)?,
     };
     let from = parsed(take("--from"), first)?;
     let to = parsed(take("--to"), last)?;

@@ -32,7 +32,9 @@ Holds BTC after USDT supply has grown over `--days`, holds nothing after it has
 shrunk. `--buy` and `--sell` set a band in percent, `--from`, `--to` and `--split`
 the dates, `--cost` the fee and slippage per change, `--lag` the delay in days. The
 report compares with holding and with holding at the same exposure, repeats nearby
-windows, and lists each year. The script fetches the public DefiLlama supply and
+windows, and lists each year. Two drawdown controls are off by default: `--stop`
+sells at that percent below the highest close held and waits for the supply rule to turn
+off and on again; `--trend` holds only above the average of that many days. The script fetches the public DefiLlama supply and
 Binance daily closes into a temporary directory; `agora-research usdt-flow` itself
 only reads files. It is not part of the service and places no order.
 

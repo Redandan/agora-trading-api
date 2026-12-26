@@ -1,6 +1,7 @@
 //! Market observations for a person to read: where USDT supply is going and where BTC
 //! closes against its averages. Nothing here reaches a lane or places an order.
 
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -10,6 +11,7 @@ use chrono::{DateTime, Utc};
 use serde_json::Value;
 
 use crate::notify::Sender;
+use crate::paper;
 
 /// The source publishes one point a day.
 const REFRESH_HOURS: i64 = 6;
@@ -34,6 +36,7 @@ struct Reading {
 pub struct Service {
     enabled: bool,
     base_url: String,
+    paper_file: PathBuf,
     reading: Mutex<Reading>,
 }
 
@@ -157,10 +160,11 @@ fn moves(supply: &[(i64, f64)], now: DateTime<Utc>) -> Vec<(String, String)> {
 }
 
 impl Service {
-    pub fn new(enabled: bool, base_url: String) -> Self {
+    pub fn new(enabled: bool, base_url: String, paper_file: PathBuf) -> Self {
         Service {
             enabled,
             base_url,
+            paper_file,
             reading: Mutex::default(),
         }
     }
@@ -241,12 +245,17 @@ impl Service {
                 now.naive_utc(),
             )
             .await;
+        let mut newest = None;
         let closes: Vec<f64> = match bars {
             Ok(bars) => bars
                 .iter()
                 // Today's bar has not closed.
                 .filter(|bar| bar.close_time.is_some_and(|at| at <= now.naive_utc()))
-                .filter_map(|bar| bar.close.to_plain_string().parse().ok())
+                .filter_map(|bar| {
+                    let close = bar.close.to_plain_string().parse().ok()?;
+                    newest = bar.close_time.map(|at| (at, close));
+                    Some(close)
+                })
                 .collect(),
             Err(error) => {
                 tracing::warn!("[Signals] daily bars unavailable: {error}");
@@ -254,7 +263,14 @@ impl Service {
             }
         };
         let trend = trend(&closes).unwrap_or_else(|| "BTC 日線趨勢：資料不足".into());
-        vec![trend, flow_line(&self.reading().supply, now)]
+        let supply = self.reading().supply;
+        // The newest closed daily bar, unless the backfill has fallen behind.
+        let price = newest
+            .filter(|(at, _)| now.naive_utc() - *at < chrono::Duration::days(1))
+            .map(|(_, close)| close);
+        let month = change(&supply, paper::DAYS).filter(|_| fresh(&supply, now));
+        let tracked = paper::line(&self.paper_file, now.date_naive(), month, price);
+        vec![trend, flow_line(&supply, now), tracked]
     }
 }
 

@@ -8,6 +8,7 @@ mod http;
 mod live;
 mod mcp;
 mod notify;
+mod paper;
 mod report;
 mod signals;
 mod text;
@@ -54,7 +55,9 @@ fn build() -> Result<App, String> {
         notifications_enabled: config.advice_notifications_enabled,
     });
     let notifier = notify::build(&config)?;
-    let signals = signals::Service::new(config.signals_enabled, config.signals_url.clone());
+    // Beside the outbox: state this service writes that is not in the shared database.
+    let paper = std::path::Path::new(&config.notify.outbox_file).with_file_name("usdt30-paper.tsv");
+    let signals = signals::Service::new(config.signals_enabled, config.signals_url.clone(), paper);
     Ok(App {
         signals,
         notifier,

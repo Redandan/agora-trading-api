@@ -93,12 +93,26 @@ fn fresh(supply: &[(i64, f64)], now: DateTime<Utc>) -> bool {
         .is_some_and(|(at, _)| now.timestamp() - at < STALE_SECONDS)
 }
 
-/// The daily summary's line: the week is the move worth a look.
-fn weekly_line(supply: &[(i64, f64)], now: DateTime<Utc>) -> String {
-    match change(supply, 7).filter(|_| fresh(supply, now)) {
-        Some(value) => format!("USDT 流通量 7 日 {value:+.2}%"),
-        None => "USDT 流通量：沒有最新資料".into(),
+/// The difference in amount over `days`, only when both days are in the series.
+fn moved(supply: &[(i64, f64)], days: i64) -> Option<f64> {
+    let (at, latest) = *supply.last()?;
+    let (_, before) = *supply.iter().rev().find(|(t, _)| *t == at - days * DAY)?;
+    Some(latest - before)
+}
+
+/// The daily summary's line: whether supply grew or shrank, and by how much.
+fn flow_line(supply: &[(i64, f64)], now: DateTime<Utc>) -> String {
+    if !fresh(supply, now) {
+        return "USDT 流通量：沒有最新資料".into();
     }
+    let part = |days: i64| match moved(supply, days).map(|amount| amount / 1e8) {
+        // Under half of the last digit shown.
+        Some(amount) if amount.abs() < 0.05 => "持平".to_string(),
+        Some(amount) if amount > 0.0 => format!("增加 {amount:.1} 億"),
+        Some(amount) => format!("減少 {:.1} 億", -amount),
+        None => "無資料".to_string(),
+    };
+    format!("USDT 昨日{}、7 日{}", part(1), part(7))
 }
 
 /// The figures under a large-move notice.
@@ -240,7 +254,7 @@ impl Service {
             }
         };
         let trend = trend(&closes).unwrap_or_else(|| "BTC 日線趨勢：資料不足".into());
-        vec![trend, weekly_line(&self.reading().supply, now)]
+        vec![trend, flow_line(&self.reading().supply, now)]
     }
 }
 
@@ -272,6 +286,26 @@ mod tests {
         assert!(moves(&fall, at(10)).is_empty());
         // A gap in the series gives no change rather than a wrong one.
         assert_eq!(change(&[(0, 100.0), (3 * DAY, 90.0)], 1), None);
+    }
+
+    #[test]
+    fn the_summary_says_which_way_and_how_much() {
+        let mut amounts = [1000e8; 8];
+        amounts[6] = 1001e8;
+        amounts[7] = 999.6e8;
+        assert_eq!(
+            flow_line(&series(&amounts), at(7)),
+            "USDT 昨日減少 1.4 億、7 日減少 0.4 億"
+        );
+        assert_eq!(
+            flow_line(&series(&[1000e8, 1002e8]), at(1)),
+            "USDT 昨日增加 2.0 億、7 日無資料"
+        );
+        assert_eq!(
+            flow_line(&series(&[1000e8; 8]), at(7)),
+            "USDT 昨日持平、7 日持平"
+        );
+        assert!(flow_line(&series(&amounts), at(10)).contains("沒有最新資料"));
     }
 
     #[test]

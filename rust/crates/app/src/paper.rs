@@ -1,5 +1,6 @@
-//! A forward test on paper of one rule: hold BTC while USDT supply is above where it was
-//! 30 days ago, otherwise hold nothing. It places no order. Each day's decision and price
+//! Forward tests on paper of two rules, each holding BTC or nothing: while USDT supply is
+//! above where it was 30 days ago, and while BTC closes above its 150 day average. They
+//! place no order. Each day's decision and price
 //! are appended as they were seen, so later revisions of the source cannot change them.
 
 use std::io::Write;
@@ -8,6 +9,9 @@ use std::path::Path;
 use chrono::{Datelike, NaiveDate};
 
 pub const DAYS: i64 = 30;
+pub const USDT_RULE: &str = "USDT 30 日規則";
+pub const AVERAGE_DAYS: usize = 150;
+pub const AVERAGE_RULE: &str = "150 日均線規則";
 /// Fee and slippage for each change of position, as in the backtest.
 const COST: f64 = 0.0015;
 
@@ -18,7 +22,7 @@ pub struct Entry {
     pub price: f64,
 }
 
-/// An unchanged supply keeps the position.
+/// A signal of zero, such as an unchanged supply, keeps the position.
 fn decide(previous: bool, change: f64) -> bool {
     if change == 0.0 {
         previous
@@ -82,14 +86,28 @@ fn append(path: &Path, entry: Entry, change: f64) -> std::io::Result<()> {
     )
 }
 
-/// The daily summary's line. Today's entry is added once, when both the supply change over
-/// [`DAYS`] (percent) and a current price are known.
-pub fn line(path: &Path, today: NaiveDate, change: Option<f64>, price: Option<f64>) -> String {
+/// Percent the newest close is above the average of the last [`AVERAGE_DAYS`], itself
+/// included, as in the backtest. `None` until there are that many.
+pub fn above_average(closes: &[f64]) -> Option<f64> {
+    let start = closes.len().checked_sub(AVERAGE_DAYS)?;
+    let average = closes[start..].iter().sum::<f64>() / AVERAGE_DAYS as f64;
+    Some((closes.last()? / average - 1.0) * 100.0)
+}
+
+/// The daily summary's line for one rule. Today's entry is added once, when both its signal
+/// (percent; above zero holds) and a current price are known.
+pub fn line(
+    path: &Path,
+    rule: &str,
+    today: NaiveDate,
+    change: Option<f64>,
+    price: Option<f64>,
+) -> String {
     let mut entries = match read(path) {
         Ok(entries) => entries,
         Err(error) => {
             tracing::warn!("[Paper] record unavailable: {error}");
-            return "USDT 30 日規則（紙上）：紀錄讀不到".into();
+            return format!("{rule}（紙上）：紀錄讀不到");
         }
     };
     let previous = entries.last().copied();
@@ -106,7 +124,7 @@ pub fn line(path: &Path, today: NaiveDate, change: Option<f64>, price: Option<f6
         }
     }
     let (Some(first), Some(last)) = (entries.first().copied(), entries.last().copied()) else {
-        return "USDT 30 日規則（紙上）：資料不足，尚未開始".into();
+        return format!("{rule}（紙上）：資料不足，尚未開始");
     };
     let before = entries.iter().rev().nth(1).map(|entry| entry.invested);
     let position = match (before, last.invested) {
@@ -121,9 +139,9 @@ pub fn line(path: &Path, today: NaiveDate, change: Option<f64>, price: Option<f6
     } else {
         format!("{}/{} 之後無資料", last.date.month(), last.date.day())
     };
-    let (rule, hold) = result(&entries);
+    let (gained, hold) = result(&entries);
     format!(
-        "USDT 30 日規則（紙上）：{position}｜{}/{} 起 {rule:+.1}%，持有 {hold:+.1}%",
+        "{rule}（紙上）：{position}｜{}/{} 起 {gained:+.1}%，持有 {hold:+.1}%",
         first.date.month(),
         first.date.day()
     )
@@ -141,28 +159,39 @@ mod tests {
     fn the_record_grows_once_a_day_and_compares_with_holding() {
         let path = std::env::temp_dir().join(format!("usdt30-paper-{}.tsv", std::process::id()));
         let _ = std::fs::remove_file(&path);
-        assert!(line(&path, day(1), None, Some(100.0)).contains("尚未開始"));
+        assert!(line(&path, USDT_RULE, day(1), None, Some(100.0)).contains("尚未開始"));
         assert_eq!(
-            line(&path, day(1), Some(-1.0), Some(100.0)),
+            line(&path, USDT_RULE, day(1), Some(-1.0), Some(100.0)),
             "USDT 30 日規則（紙上）：空手｜1/1 起 +0.0%，持有 +0.0%"
         );
         // Out of BTC: the fall is missed.
         assert_eq!(
-            line(&path, day(2), Some(1.0), Some(80.0)),
+            line(&path, USDT_RULE, day(2), Some(1.0), Some(80.0)),
             "USDT 30 日規則（紙上）：今天轉為持有｜1/1 起 -0.1%，持有 -20.0%"
         );
         // A second call the same day changes nothing.
         assert_eq!(
-            line(&path, day(2), Some(-1.0), Some(50.0)),
+            line(&path, USDT_RULE, day(2), Some(-1.0), Some(50.0)),
             "USDT 30 日規則（紙上）：今天轉為持有｜1/1 起 -0.1%，持有 -20.0%"
         );
         assert_eq!(
-            line(&path, day(3), Some(0.0), Some(88.0)),
+            line(&path, USDT_RULE, day(3), Some(0.0), Some(88.0)),
             "USDT 30 日規則（紙上）：持有｜1/1 起 +9.8%，持有 -12.0%"
         );
-        assert!(line(&path, day(4), None, None).contains("1/3 之後無資料"));
+        assert!(line(&path, USDT_RULE, day(4), None, None).contains("1/3 之後無資料"));
         std::fs::write(&path, "broken\n").unwrap();
-        assert!(line(&path, day(5), Some(1.0), Some(90.0)).contains("紀錄讀不到"));
+        assert!(line(&path, USDT_RULE, day(5), Some(1.0), Some(90.0)).contains("紀錄讀不到"));
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn the_average_needs_all_its_days() {
+        assert_eq!(above_average(&[1.0; 149]), None);
+        assert_eq!(above_average(&[1.0; 150]), Some(0.0));
+        // Older closes do not count.
+        let mut closes = vec![100.0; 10];
+        closes.extend([1.0; 149]);
+        closes.push(2.0);
+        assert!(above_average(&closes).unwrap() > 0.0);
     }
 }

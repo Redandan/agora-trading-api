@@ -6,6 +6,7 @@
 pub mod contract;
 pub mod ledger;
 pub mod parity;
+pub mod usdt;
 
 use agora_core::dec::{Dec, Rounding};
 use agora_core::dra::{self, Bar, Event, EventType, State};

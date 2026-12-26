@@ -22,6 +22,24 @@ and never overwrite an output.
 Differences from Java: the report names (`RUST_*` schema and status values,
 engine `agora_core::dra`), and the last bits of floating point statistics.
 
+## USDT supply backtest
+
+```bash
+bash scripts/research/usdt_flow.sh --days 30
+```
+
+Holds BTC after USDT supply has grown over `--days`, holds nothing after it has
+shrunk. `--buy` and `--sell` set a band in percent, `--from`, `--to` and `--split`
+the dates, `--cost` the fee and slippage per change, `--lag` the delay in days. The
+report compares with holding and with holding at the same exposure, repeats nearby
+windows, and lists each year. The script fetches the public DefiLlama supply and
+Binance daily closes into a temporary directory; `agora-research usdt-flow` itself
+only reads files. It is not part of the service and places no order.
+
+Read a result with care: the supply is what the source reports today, and every
+parameter tried raises the chance that the best one is luck. The forward record kept
+by the service (`usdt30-paper.tsv`) is the check that this cannot fake.
+
 ## Evidence
 
 - `rust/fixtures/research/` holds Java output on `rust/fixtures/dra/bars.csv`;

@@ -269,8 +269,16 @@ impl Service {
             .filter(|(at, _)| now.naive_utc() - *at < chrono::Duration::days(1))
             .map(|(_, close)| close);
         let month = change(&supply, paper::DAYS).filter(|_| fresh(&supply, now));
-        let tracked = paper::line(&self.paper_file, now.date_naive(), month, price);
-        vec![trend, flow_line(&supply, now), tracked]
+        let today = now.date_naive();
+        let usdt = paper::line(&self.paper_file, paper::USDT_RULE, today, month, price);
+        let average = paper::line(
+            &self.paper_file.with_file_name("ma150-paper.tsv"),
+            paper::AVERAGE_RULE,
+            today,
+            paper::above_average(&closes).filter(|_| price.is_some()),
+            price,
+        );
+        vec![trend, flow_line(&supply, now), usdt, average]
     }
 }
 

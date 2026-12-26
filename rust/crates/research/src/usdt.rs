@@ -23,6 +23,11 @@ pub struct Rule {
     pub cost: f64,
     /// Days between the supply's date and acting on it.
     pub lag: usize,
+    /// Percent below the highest close held at which to sell, until the supply rule has
+    /// turned off and on again. 0 turns it off.
+    pub stop: f64,
+    /// Hold only while the close is above its average over this many days. 0 turns it off.
+    pub trend: usize,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -145,6 +150,8 @@ fn simulate(
 
 pub struct Data {
     days: Vec<(NaiveDate, f64)>,
+    /// Every close, also before the first supply: an average needs the days before.
+    history: Vec<f64>,
     supply: Series,
 }
 
@@ -152,6 +159,7 @@ impl Data {
     /// Starts at the first day with a close and a supply.
     pub fn new(supply: Series, closes: Series) -> Result<Data> {
         let first = *supply.keys().next().ok_or("DATA_REJECT: no supply")?;
+        let history = closes.values().copied().collect();
         let days: Vec<_> = closes
             .into_iter()
             .filter(|(day, _)| *day >= first)
@@ -159,20 +167,47 @@ impl Data {
         if days.len() < 2 {
             return Err("DATA_REJECT: prices and supply do not overlap".into());
         }
-        Ok(Data { days, supply })
+        Ok(Data {
+            days,
+            history,
+            supply,
+        })
     }
 
     pub fn span(&self) -> (NaiveDate, NaiveDate) {
         (self.days[0].0, self.days[self.days.len() - 1].0)
     }
 
+    /// Whether the close of `days[i]` is above its average, which includes that close.
+    fn above_average(&self, i: usize, length: usize) -> bool {
+        let end = self.history.len() - self.days.len() + i + 1;
+        end.checked_sub(length).is_some_and(|start| {
+            let average = self.history[start..end].iter().sum::<f64>() / length as f64;
+            self.days[i].1 > average
+        })
+    }
+
     fn weights(&self, rule: &Rule) -> Vec<f64> {
         let dates: Vec<_> = self.days.iter().map(|(day, _)| *day).collect();
         let positions = positions(rule, &self.supply, &dates);
+        let (mut high, mut stopped) = (0.0_f64, false);
         (0..dates.len())
-            .map(|i| match i.checked_sub(rule.lag) {
-                Some(j) if positions[j] => 1.0,
-                _ => 0.0,
+            .map(|i| {
+                let signal = i.checked_sub(rule.lag).is_some_and(|j| positions[j]);
+                stopped &= signal;
+                let close = self.days[i].1;
+                let trending = rule.trend == 0 || self.above_average(i, rule.trend);
+                if !signal || !trending || stopped {
+                    high = 0.0;
+                    return 0.0;
+                }
+                high = high.max(close);
+                stopped = rule.stop > 0.0 && close < high * (1.0 - rule.stop / 100.0);
+                if stopped {
+                    0.0
+                } else {
+                    1.0
+                }
             })
             .collect()
     }
@@ -205,6 +240,14 @@ pub fn report(data: &Data, rule: Rule, from: NaiveDate, to: NaiveDate, split: Na
         "USDT supply rule: {} days, buy above {:+}%, sell below -{}%, cost {} per change, lag {}\n",
         rule.days, rule.buy, rule.sell, rule.cost, rule.lag
     );
+    let controlled = rule.stop > 0.0 || rule.trend > 0;
+    if controlled {
+        let _ = writeln!(
+            out,
+            "drawdown control: stop {}%, above {} day average (0 = off)",
+            rule.stop, rule.trend
+        );
+    }
     let mut periods = vec![("whole", from, to)];
     if from < split && split < to {
         periods.push(("before split", from, split));
@@ -214,6 +257,14 @@ pub fn report(data: &Data, rule: Rule, from: NaiveDate, to: NaiveDate, split: Na
         let tested = data.rule(&rule, start, end);
         let _ = writeln!(out, "\n{name}: {start} .. {end}");
         out += &row("rule", tested);
+        if controlled {
+            let plain = Rule {
+                stop: 0.0,
+                trend: 0,
+                ..rule
+            };
+            out += &row("without control", data.rule(&plain, start, end));
+        }
         out += &row("hold", data.hold(1.0, start, end));
         out += &row(
             "hold at same exposure",
@@ -276,6 +327,8 @@ mod tests {
         sell: 0.0,
         cost: 0.0,
         lag: 0,
+        stop: 0.0,
+        trend: 0,
     };
 
     #[test]
@@ -302,6 +355,29 @@ mod tests {
     fn a_band_keeps_the_position() {
         let outcome = data().rule(&Rule { sell: 5.0, ..RULE }, day(1), day(5));
         assert!((outcome.return_pct - -10.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_stop_waits_for_the_next_signal() {
+        let series =
+            |values: &[f64]| -> Series { (1..).map(day).zip(values.iter().copied()).collect() };
+        // Supply keeps growing, so after the fall on day 3 the rule stays out.
+        let data = Data::new(
+            series(&[100.0, 101.0, 102.0, 103.0, 104.0]),
+            series(&[10.0, 10.0, 8.0, 9.0, 12.0]),
+        )
+        .unwrap();
+        let stopped = data.rule(&Rule { stop: 10.0, ..RULE }, day(1), day(5));
+        assert!((stopped.return_pct - -20.0).abs() < 1e-9);
+        assert_eq!(stopped.exposure, 0.25);
+    }
+
+    #[test]
+    fn an_average_uses_only_past_closes() {
+        // Above the 2 day average only where the close rose: days 3 and 4.
+        let outcome = data().rule(&Rule { trend: 2, ..RULE }, day(1), day(5));
+        assert!((outcome.return_pct - 25.0).abs() < 1e-9);
+        assert_eq!(outcome.exposure, 0.25);
     }
 
     #[test]

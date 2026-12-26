@@ -10,8 +10,8 @@ mkdir -p "$DATA"
 
 curl -fsS -m 60 -o "$DATA/supply.json" "https://stablecoins.llama.fi/stablecoincharts/all?stablecoin=1"
 
-# Closed daily bars only, 1000 per request, from the start of 2018.
-start=1514764800000
+# Closed daily bars only, 1000 per request, from August 2017, so a long average is ready in 2018.
+start=1501545600000
 end=$(($(date -u +%s) / 86400 * 86400 * 1000 - 1))
 : >"$DATA/klines.json"
 while [ "$start" -lt "$end" ]; do

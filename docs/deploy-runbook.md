@@ -62,7 +62,9 @@ sudo systemctl restart agora-trading-rust.service
 | `LIMIT_REACHED` | 509 達到曝險上限 | 7 天 |
 | `OKX_ACCOUNT_UNAVAILABLE` | OKX 私有唯讀查詢每 10 分鐘一次，連續 3 次失敗（緊急，`TRADING_NOTIFY_MUTE` 不會靜音） | 6 小時 |
 | `BTC_BALANCE_SHORT` | OKX 交易帳戶的 BTC 少於帳上未平倉合計，連續 2 次（每 10 分鐘一次；緊急，`TRADING_NOTIFY_MUTE` 不會靜音） | 6 小時 |
-| `STABLECOIN_FLOW` | USDT 流通量單日變化達 ±0.5% 或 7 日達 ±1.5%（僅供觀察，不影響下單；需 `TRADING_MARKET_SIGNALS_ENABLED=true`，每日摘要同時多兩行：BTC 日線趨勢與 USDT 昨日與 7 日增減金額） | 7 天 |
+| `STABLECOIN_FLOW` | USDT 流通量單日變化達 ±0.5% 或 7 日達 ±1.5%（僅供觀察，不影響下單；需 `TRADING_MARKET_SIGNALS_ENABLED=true`，每日摘要同時多三行：BTC 日線趨勢、USDT 昨日與 7 日增減金額、USDT 30 日規則的紙上追蹤） | 7 天 |
+
+USDT 30 日規則紙上追蹤（不下單）：流通量比 30 天前多就算持有 BTC，少就算空手，每次換邊扣 0.15%。每天摘要時把當時的部位與價格追加到通知資料庫旁的 `usdt30-paper.tsv`（正式環境 `~/.agora-state/`），之後來源改了歷史數字也不影響已記的結果。刪掉檔案就重新起算。
 
 `health/execution` 不看 OKX 帳戶：金鑰失效時重啟沒有用，回 503 只會讓監看腳本報「服務可能停了」、讓部署驗證失敗。查詢只證明能讀，不證明有下單權限。
 

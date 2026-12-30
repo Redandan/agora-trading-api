@@ -151,6 +151,11 @@ impl Env {
                 okx_private_credentials: true,
                 ..Default::default()
             },
+            ma: ma::Config {
+                enabled: false,
+                notional_usdt: Dec::int(100),
+                max_signal_age_minutes: 15,
+            },
             providers: vec!["binance".into(), "okx".into()],
             donchian_feed: false,
             gap_detector: false,

@@ -5,6 +5,7 @@
 mod alerts;
 mod gap;
 mod lock;
+pub mod ma;
 mod performance;
 #[cfg(test)]
 mod tests;
@@ -20,7 +21,7 @@ use agora_adapters::okx::{Okx, OkxConfig};
 use agora_lane_dra::DraLane;
 use agora_notify::{Kind, Notice};
 use agora_trade::{stamp, Execution, OkxBroker, Store};
-use chrono::Utc;
+use chrono::{NaiveDateTime, Utc};
 use tokio::sync::{mpsc, watch, Mutex, RwLock};
 
 pub use lock::ExecutionLock;
@@ -42,6 +43,7 @@ pub struct Settings {
     pub okx: OkxConfig,
     pub tv: agora_lane_509::Config,
     pub dra: agora_lane_dra::Config,
+    pub ma: ma::Config,
     /// The provider allowlist; empty allows every provider.
     pub providers: Vec<String>,
     pub donchian_feed: bool,
@@ -87,6 +89,7 @@ pub struct Core {
     lock: Arc<ExecutionLock>,
     tv: Arc<agora_lane_509::Lane<OkxBroker>>,
     dra: Arc<DraLane<OkxBroker>>,
+    ma: Arc<ma::Lane<OkxBroker>>,
     settings: Settings,
     alerts: Alerts,
     /// Signed reads only; orders go through the lanes' brokers.
@@ -238,6 +241,9 @@ impl Core {
             Ok(report) => alerts::owner_509(self, &report),
             Err(error) => alerts::lane_died(self, "tv509", &error.to_string()),
         }
+        if bar.source == OWNER_509.source && bar.interval == OWNER_509.interval {
+            self.daily_average(bar.open_time, bar.close_time).await;
+        }
         if !self.lock.held().await {
             return;
         }
@@ -263,6 +269,25 @@ impl Core {
             .await;
     }
 
+    /// The 150 day average lane, after owner 509 on the same daily bar.
+    async fn daily_average(&self, open: NaiveDateTime, close: NaiveDateTime) {
+        if !self.lock.held().await {
+            return;
+        }
+        let lane = self.ma.clone();
+        match tokio::spawn(async move { lane.on_daily_bar(open, close).await }).await {
+            Ok(Ok(messages)) => self.send(messages),
+            Ok(Err(error)) => alerts::lane_died(self, "ma150", &error),
+            Err(error) => alerts::lane_died(self, "ma150", &error.to_string()),
+        }
+    }
+
+    fn send(&self, messages: Vec<ma::Message>) {
+        for message in messages {
+            self.alert(message.kind, message.key, message.text);
+        }
+    }
+
     async fn maintain(&self) {
         self.reconcile_receipts().await;
         // Outside the write lock below: a slow exchange must not hold up a bar.
@@ -272,6 +297,7 @@ impl Core {
         // Waits out any bar in progress, so that no order is between reserve and answer.
         let _quiet = self.working.write().await;
         if !self.stopping() && self.lock.held().await {
+            self.send(self.ma.reconcile().await);
             alerts::stuck_orders(self).await;
             alerts::stranded_lot(self).await;
             alerts::missed_daily_bar(self, Utc::now().naive_utc()).await;
@@ -463,6 +489,7 @@ pub async fn start(settings: Settings, alerts: Alerts) -> Result<Live, String> {
     };
     let tv = agora_lane_509::Lane::new(store.clone(), broker()?, settings.tv.clone());
     let dra = DraLane::new(store.clone(), Some(broker()?), settings.dra.clone());
+    let ma = ma::Lane::new(store.clone(), broker()?, settings.ma.clone());
     let account = Okx::new(settings.okx.clone()).map_err(|error| error.to_string())?;
     let http = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(5))
@@ -488,6 +515,7 @@ pub async fn start(settings: Settings, alerts: Alerts) -> Result<Live, String> {
         lock,
         tv: Arc::new(tv),
         dra: Arc::new(dra),
+        ma: Arc::new(ma),
         settings,
         alerts,
         account,

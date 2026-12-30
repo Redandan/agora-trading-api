@@ -138,7 +138,9 @@ Every strategy has exactly one mode:
 - `LIVE`: may reach an exchange adapter after execution-safety checks.
 
 Only `TV_BTC_DAILY_SCORE_BUY_AUTO_EXIT_V2` under owner alias `509` and the
-explicitly configured DRA single-lot canary may be LIVE. All other strategies
+explicitly configured DRA single-lot canary may be LIVE. The 150 day average
+lane (`TRADING_BTC_MA_ENABLED`, default off) has code but no LIVE authorization
+until the owner switches it on. All other strategies
 are preserved as `ARCHIVED`, `SHADOW`, or `PAPER`; they do not receive their
 own schedulers, execution services, or risk pipelines.
 
@@ -159,7 +161,8 @@ proof that it has no orders.
 ## Runtime strategy layer
 
 Closed bars are dispatched to owner 509 (`rust/crates/lane-509`) and then DRA
-(`rust/crates/lane-dra`). There is no shared risk gate, generic OCO behavior,
+(`rust/crates/lane-dra`); daily bars then go to the 150 day average lane
+(`rust/crates/app/src/live/ma.rs`). There is no shared risk gate, generic OCO behavior,
 position-sizing opinion or cross-strategy exchange action; each lane keeps its
 own state, evidence and authorized execution path.
 

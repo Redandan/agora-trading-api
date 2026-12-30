@@ -12,7 +12,8 @@ under alias `508`; neither alias is a database primary key.
 
 Owner 509 is authorized for bounded OKX spot LIVE execution. Weights `1/2/5`
 map to `10/20/50 USDT`, the maximum same-bar aggregate is `80 USDT`, and total
-open owner-509 cost is capped at `250 USDT`. This authorization does not include
+open owner-509 cost is capped at `1 USDT` since 2026-12-30 (was `250 USDT`), so
+509 buys nothing new while its open lots still exit. This authorization does not include
 manual/test orders, Grid changes, transfers, OCO, or unrelated strategy actions.
 Owner 509 is the TradingView-parity baseline; LIVE authorization is not a
 profitability claim.
@@ -139,8 +140,8 @@ Every strategy has exactly one mode:
 
 Only `TV_BTC_DAILY_SCORE_BUY_AUTO_EXIT_V2` under owner alias `509` and the
 explicitly configured DRA single-lot canary may be LIVE. The 150 day average
-lane (`TRADING_BTC_MA_ENABLED`, default off) has code but no LIVE authorization
-until the owner switches it on. All other strategies
+lane (`TRADING_BTC_MA_ENABLED`, default off in code) was authorized LIVE on
+2026-12-30 with one 100 USDT position. All other strategies
 are preserved as `ARCHIVED`, `SHADOW`, or `PAPER`; they do not receive their
 own schedulers, execution services, or risk pipelines.
 

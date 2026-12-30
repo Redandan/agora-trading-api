@@ -292,6 +292,16 @@ impl Config {
             "OFF",
             &["OFF", "SHADOW"],
         )?;
+        let ma = live::ma::Config {
+            enabled: flag("TRADING_BTC_MA_ENABLED")?,
+            notional_usdt: decimal("TRADING_BTC_MA_NOTIONAL_USDT", "100")?,
+            max_signal_age_minutes: self.tv_max_signal_age_minutes,
+        };
+        if ma.notional_usdt.compare(&Dec::int(10)).is_lt()
+            || ma.notional_usdt.compare(&Dec::int(500)).is_gt()
+        {
+            return Err("TRADING_BTC_MA_NOTIONAL_USDT must be between 10 and 500".into());
+        }
         Ok(live::Settings {
             database_url: self.database_url.clone(),
             database_user: self.database_user.clone(),
@@ -300,6 +310,7 @@ impl Config {
             okx: self.okx.clone(),
             tv,
             dra,
+            ma,
             providers,
             // The Donchian lane is not ported, but its subscription still fills md_kline.
             donchian_feed: donchian == "SHADOW",

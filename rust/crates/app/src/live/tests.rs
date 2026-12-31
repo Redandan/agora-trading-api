@@ -152,6 +152,7 @@ impl Env {
                 ..Default::default()
             },
             ma: ma::Config {
+                days: 150,
                 enabled: false,
                 notional_usdt: Dec::int(100),
                 max_signal_age_minutes: 15,

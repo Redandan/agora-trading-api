@@ -1,6 +1,9 @@
-//! The 150 day average rule, live: hold BTC while the Binance daily close is above the
-//! average of the last [`AVERAGE_DAYS`] closes, itself included, and nothing otherwise.
+//! The moving average rule, live: hold BTC while the Binance daily close is above the
+//! average of the last [`Config::days`] closes, itself included, and nothing otherwise.
 //! Off unless `TRADING_BTC_MA_ENABLED` is set.
+//!
+//! Row markers, client order ids and reason codes keep the `MA150` name whatever the
+//! length, so a position opened under one length is still found under another.
 //!
 //! One position at most, one `bt_live_signal` row each. A row is written before its
 //! order, the order is posted once, and a lost answer is settled by looking the client
@@ -12,8 +15,6 @@ use agora_notify::{render, Kind};
 use agora_trade::{stamp, Broker, BrokerError, Lookup, Store};
 use chrono::{NaiveDateTime, TimeDelta, Utc};
 
-use crate::paper::AVERAGE_DAYS;
-
 /// Like DRA's -10001: no `bt_strategy` row stands behind it.
 pub const STRATEGY_ID: i64 = -10002;
 const SYMBOL: &str = "BTCUSDT";
@@ -24,6 +25,8 @@ const DUST: &str = "0.00001";
 #[derive(Clone, Debug)]
 pub struct Config {
     pub enabled: bool,
+    /// How many daily closes are averaged.
+    pub days: usize,
     pub notional_usdt: Dec,
     pub max_signal_age_minutes: i64,
 }
@@ -52,20 +55,20 @@ pub struct Lane<B> {
     serial: tokio::sync::Mutex<()>,
 }
 
-fn blocked(side: &str, code: &str) -> Message {
+fn blocked(days: usize, side: &str, code: &str) -> Message {
     Message {
         kind: Kind::OrderBlocked,
         key: format!("blocked:MA150:{code}"),
-        text: render::order_blocked("MA150", side, code, Utc::now()),
+        text: render::order_blocked(&format!("MA{days}"), side, code, Utc::now()),
     }
 }
 
-fn alert(client_id: &str, what: &str) -> Message {
+fn alert(days: usize, client_id: &str, what: &str) -> Message {
     Message {
         kind: Kind::TradeAlert,
         key: format!("ma150:{client_id}:{what}"),
         text: format!(
-            "【MA150 訂單】{what}\n訂單編號：{client_id}\n處置：到 OKX 確認，系統不會重送"
+            "【MA{days} 訂單】{what}\n訂單編號：{client_id}\n處置：到 OKX 確認，系統不會重送"
         ),
     }
 }
@@ -86,14 +89,14 @@ fn decimal(bytes: Option<Vec<u8>>) -> Option<Dec> {
     Dec::parse(&String::from_utf8_lossy(&bytes?))
 }
 
-/// `Some(true)` when the newest of [`AVERAGE_DAYS`] closes is above their average.
-fn above(closes: &[Dec]) -> Option<bool> {
+/// `Some(true)` when the newest of `days` closes is above their average.
+fn above(closes: &[Dec], days: usize) -> Option<bool> {
     let newest = closes.first()?;
-    if closes.len() != AVERAGE_DAYS {
+    if closes.len() != days {
         return None;
     }
     let sum = closes.iter().fold(Dec::zero(), |sum, c| sum.add(c));
-    let days = Dec::int(i64::try_from(AVERAGE_DAYS).ok()?);
+    let days = Dec::int(i64::try_from(days).ok()?);
     Some(newest.mul(&days).compare(&sum).is_gt())
 }
 
@@ -156,7 +159,7 @@ impl<B: Broker> Lane<B> {
 
     /// Newest first, and only an unbroken run of days ending at `open`.
     async fn closes(&self, open: NaiveDateTime) -> Result<Option<Vec<Dec>>, String> {
-        let back = i64::try_from(AVERAGE_DAYS - 1).unwrap_or(0);
+        let back = i64::try_from(self.config.days.saturating_sub(1)).unwrap_or(0);
         let rows: Vec<(Vec<u8>,)> = sqlx::query_as(
             // The table has no unique key, so a day is counted once.
             "SELECT CAST(CAST(MAX(close_price) AS CHAR) AS BINARY) FROM md_kline \
@@ -173,7 +176,7 @@ impl<B: Broker> Lane<B> {
             .into_iter()
             .filter_map(|(close,)| decimal(Some(close)))
             .collect();
-        Ok((closes.len() == AVERAGE_DAYS).then_some(closes))
+        Ok((closes.len() == self.config.days).then_some(closes))
     }
 
     async fn mark(&self, id: i64, state: &str, client_id: &str) -> Result<(), String> {
@@ -229,7 +232,8 @@ impl<B: Broker> Lane<B> {
         Ok(filled(
             &row.client_id,
             format!(
-                "【MA150 買進成交】\n價格：{}\n數量：{} BTC",
+                "【MA{} 買進成交】\n價格：{}\n數量：{} BTC",
+                self.config.days,
                 average.to_plain_string(),
                 owned.to_plain_string()
             ),
@@ -283,7 +287,8 @@ impl<B: Broker> Lane<B> {
         Ok(filled(
             &row.client_id,
             format!(
-                "【MA150 賣出成交】\n價格：{}\n數量：{} BTC\n損益：{} USDT",
+                "【MA{} 賣出成交】\n價格：{}\n數量：{} BTC\n損益：{} USDT",
+                self.config.days,
                 average.to_plain_string(),
                 sold.to_plain_string(),
                 pnl.to_plain_string()
@@ -313,7 +318,7 @@ impl<B: Broker> Lane<B> {
                 receipt
             }
             _ => {
-                messages.push(alert(&row.client_id, "送出結果還不確定"));
+                messages.push(alert(self.config.days, &row.client_id, "送出結果還不確定"));
                 return Ok(true);
             }
         };
@@ -327,7 +332,7 @@ impl<B: Broker> Lane<B> {
             return Ok(false);
         }
         let Some(average) = &receipt.average_price else {
-            messages.push(alert(&row.client_id, "成交紀錄缺少均價"));
+            messages.push(alert(self.config.days, &row.client_id, "成交紀錄缺少均價"));
             return Ok(true);
         };
         let message = if buy {
@@ -382,12 +387,17 @@ impl<B: Broker> Lane<B> {
             tracing::warn!("[MA150] bar not acted on, {age} minutes after its close");
             return Ok(messages);
         }
-        let Some(hold) = self.closes(open).await?.as_deref().and_then(above) else {
-            messages.push(blocked("判斷", "MA150_HISTORY_INCOMPLETE"));
+        let days = self.config.days;
+        let closes = self.closes(open).await?;
+        let Some(hold) = closes.and_then(|closes| above(&closes, days)) else {
+            messages.push(blocked(days, "判斷", "MA150_HISTORY_INCOMPLETE"));
             return Ok(messages);
         };
         let row = self.open_row().await?;
-        tracing::info!("[MA150] above average: {hold}, holding: {}", row.is_some());
+        tracing::info!(
+            "[MA150] above the {days} day average: {hold}, holding: {}",
+            row.is_some()
+        );
         match row {
             None if hold => self.buy(open, &mut messages).await?,
             Some(row) if !hold => self.sell(row, open, &mut messages).await?,
@@ -406,7 +416,7 @@ impl<B: Broker> Lane<B> {
             Ok(_) => None,
         };
         if let Some(code) = refuse {
-            messages.push(blocked("買進", code));
+            messages.push(blocked(self.config.days, "買進", code));
             return Ok(());
         }
         let client_id = format!("MA150B{}", open.format("%Y%m%d"));
@@ -456,10 +466,18 @@ impl<B: Broker> Lane<B> {
             ),
             Err(BrokerError(text, Some(_))) => {
                 self.release(id, "MA150_BUY_REJECTED").await?;
-                messages.push(alert(&client_id, &format!("買單被拒：{text}")));
+                messages.push(alert(
+                    self.config.days,
+                    &client_id,
+                    &format!("買單被拒：{text}"),
+                ));
             }
             Err(BrokerError(text, None)) => {
-                messages.push(alert(&client_id, &format!("買單結果不明：{text}")));
+                messages.push(alert(
+                    self.config.days,
+                    &client_id,
+                    &format!("買單結果不明：{text}"),
+                ));
             }
         }
         Ok(())
@@ -473,7 +491,11 @@ impl<B: Broker> Lane<B> {
     ) -> Result<(), String> {
         let rules = self.broker.instrument_rules(SYMBOL).await;
         let Some((lot, minimum)) = rules.ok().and_then(|r| Some((r.lot_size?, r.min_size?))) else {
-            messages.push(blocked("出場", "EXIT_INSTRUMENT_RULES_UNAVAILABLE"));
+            messages.push(blocked(
+                self.config.days,
+                "出場",
+                "EXIT_INSTRUMENT_RULES_UNAVAILABLE",
+            ));
             return Ok(());
         };
         let quantity = row
@@ -481,7 +503,11 @@ impl<B: Broker> Lane<B> {
             .div(&lot, 0, Rounding::Down)
             .map_or_else(Dec::zero, |lots| lots.mul(&lot).strip_trailing_zeros());
         if !quantity.is_positive() || quantity.compare(&minimum).is_lt() {
-            messages.push(blocked("出場", "OKX_MINIMUM_SIZE_NOT_MET"));
+            messages.push(blocked(
+                self.config.days,
+                "出場",
+                "OKX_MINIMUM_SIZE_NOT_MET",
+            ));
             return Ok(());
         }
         let available = self
@@ -493,7 +519,11 @@ impl<B: Broker> Lane<B> {
             .find(|holding| holding.ccy.eq_ignore_ascii_case("BTC"))
             .map_or_else(Dec::zero, |holding| holding.available);
         if available.compare(&quantity).is_lt() {
-            messages.push(blocked("出場", "STRATEGY_BTC_NOT_FULLY_AVAILABLE"));
+            messages.push(blocked(
+                self.config.days,
+                "出場",
+                "STRATEGY_BTC_NOT_FULLY_AVAILABLE",
+            ));
             return Ok(());
         }
         let client_id = format!("MA150S{}", open.format("%Y%m%d"));
@@ -518,10 +548,18 @@ impl<B: Broker> Lane<B> {
             ),
             Err(BrokerError(text, Some(_))) => {
                 self.mark(row.id, "OPEN", &client_id).await?;
-                messages.push(alert(&client_id, &format!("賣單被拒：{text}")));
+                messages.push(alert(
+                    self.config.days,
+                    &client_id,
+                    &format!("賣單被拒：{text}"),
+                ));
             }
             Err(BrokerError(text, None)) => {
-                messages.push(alert(&client_id, &format!("賣單結果不明：{text}")));
+                messages.push(alert(
+                    self.config.days,
+                    &client_id,
+                    &format!("賣單結果不明：{text}"),
+                ));
             }
         }
         Ok(())
@@ -534,16 +572,18 @@ mod tests {
 
     use super::*;
 
+    const DAYS: usize = 150;
+
     #[test]
     fn the_newest_close_is_compared_with_the_average_of_all_of_them() {
-        let mut closes = vec![Dec::int(100); AVERAGE_DAYS];
-        assert_eq!(above(&closes), Some(false));
+        let mut closes = vec![Dec::int(100); DAYS];
+        assert_eq!(above(&closes, DAYS), Some(false));
         closes[0] = Dec::int(101);
-        assert_eq!(above(&closes), Some(true));
+        assert_eq!(above(&closes, DAYS), Some(true));
         closes[0] = Dec::int(99);
-        assert_eq!(above(&closes), Some(false));
+        assert_eq!(above(&closes, DAYS), Some(false));
         closes.pop();
-        assert_eq!(above(&closes), None);
+        assert_eq!(above(&closes, DAYS), None);
     }
 
     /// The bar that just closed, with 149 flat days before it.
@@ -552,7 +592,7 @@ mod tests {
         let today = Utc::now().date_naive().and_hms_opt(0, 0, 0).unwrap();
         let open = today - TimeDelta::days(1 + ago);
         let close = open + TimeDelta::days(1);
-        for day in 0..AVERAGE_DAYS {
+        for day in 0..DAYS {
             let at = open - TimeDelta::days(i64::try_from(day).unwrap());
             let value = if day == 0 { price } else { 100_000 };
             // Only the newest day is rewritten; earlier ones keep what they closed at.
@@ -589,6 +629,7 @@ mod tests {
         let fake = FakeOkx::start().await;
         let config = Config {
             enabled,
+            days: DAYS,
             notional_usdt: Dec::int(100),
             max_signal_age_minutes: 15,
         };
@@ -624,6 +665,30 @@ mod tests {
         assert_eq!(posts[0]["sz"], "100.00");
         assert_eq!(posts[1]["side"], "sell");
         assert!(lane.open_row().await.unwrap().is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs AGORA_TEST_MYSQL"]
+    async fn only_the_configured_number_of_days_is_averaged() {
+        let (mut lane, fake, store) = lane("ma_short", true).await;
+        lane.config.days = 50;
+        let (open, _) = bar(&store, 0, 100_000).await;
+        // High closes older than 50 days hold the 150 day average above the newest one.
+        sqlx::query("UPDATE md_kline SET close_price = 200000 WHERE open_time < ?")
+            .bind(stamp(open - TimeDelta::days(49)))
+            .execute(store.pool())
+            .await
+            .unwrap();
+        sqlx::query("UPDATE md_kline SET close_price = 101000 WHERE open_time = ?")
+            .bind(stamp(open))
+            .execute(store.pool())
+            .await
+            .unwrap();
+        let close = Utc::now().naive_utc() - TimeDelta::seconds(5);
+        let messages = lane.on_daily_bar(open, close).await.unwrap();
+        assert_eq!(kinds(&messages), [Kind::TradeFill]);
+        assert!(messages[0].text.contains("MA50"));
+        assert_eq!(fake.state().posts.len(), 1);
     }
 
     #[tokio::test(flavor = "multi_thread")]

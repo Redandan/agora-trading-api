@@ -294,9 +294,14 @@ impl Config {
         )?;
         let ma = live::ma::Config {
             enabled: flag("TRADING_BTC_MA_ENABLED")?,
+            days: integer("TRADING_BTC_MA_DAYS", "150")?,
             notional_usdt: decimal("TRADING_BTC_MA_NOTIONAL_USDT", "100")?,
             max_signal_age_minutes: self.tv_max_signal_age_minutes,
         };
+        // 150 days is what the runtime keeps backfilled.
+        if !(20..=150).contains(&ma.days) {
+            return Err("TRADING_BTC_MA_DAYS must be between 20 and 150".into());
+        }
         if ma.notional_usdt.compare(&Dec::int(10)).is_lt()
             || ma.notional_usdt.compare(&Dec::int(500)).is_gt()
         {

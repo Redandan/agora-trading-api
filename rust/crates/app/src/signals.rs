@@ -275,10 +275,17 @@ impl Service {
             &self.paper_file.with_file_name("ma150-paper.tsv"),
             paper::AVERAGE_RULE,
             today,
-            paper::above_average(&closes).filter(|_| price.is_some()),
+            paper::above_average(&closes, paper::AVERAGE_DAYS).filter(|_| price.is_some()),
             price,
         );
-        vec![trend, flow_line(&supply, now), usdt, average]
+        let long_short = paper::line(
+            &self.paper_file.with_file_name("ma50ls-paper.tsv"),
+            paper::LONG_SHORT_RULE,
+            today,
+            paper::above_average(&closes, paper::SHORT_AVERAGE_DAYS).filter(|_| price.is_some()),
+            price,
+        );
+        vec![trend, flow_line(&supply, now), usdt, average, long_short]
     }
 }
 

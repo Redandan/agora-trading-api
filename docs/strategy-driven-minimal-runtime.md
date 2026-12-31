@@ -142,7 +142,7 @@ Only `TV_BTC_DAILY_SCORE_BUY_AUTO_EXIT_V2` under owner alias `509` and the
 explicitly configured DRA single-lot canary may be LIVE. The moving average
 lane (`TRADING_BTC_MA_ENABLED`, default off in code; length `TRADING_BTC_MA_DAYS`,
 default 150) was authorized LIVE on
-2026-12-30 with one position, raised from 100 to 250 USDT on 2026-12-31. All other strategies
+2026-12-30, and changed to 50 days with one 500 USDT position on 2026-12-31. All other strategies
 are preserved as `ARCHIVED`, `SHADOW`, or `PAPER`; they do not receive their
 own schedulers, execution services, or risk pipelines.
 

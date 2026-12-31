@@ -1,6 +1,6 @@
-//! Forward tests on paper of two rules, each holding BTC or nothing: while USDT supply is
-//! above where it was 30 days ago, and while BTC closes above its 150 day average. They
-//! place no order. Each day's decision and price
+//! Forward tests on paper of three rules: holding BTC or nothing while USDT supply is above
+//! where it was 30 days ago, or while BTC closes above its 150 day average; and long above
+//! the 50 day average, short below it. They place no order. Each day's decision and price
 //! are appended as they were seen, so later revisions of the source cannot change them.
 
 use std::io::Write;
@@ -12,6 +12,10 @@ pub const DAYS: i64 = 30;
 pub const USDT_RULE: &str = "USDT 30 日規則";
 pub const AVERAGE_DAYS: usize = 150;
 pub const AVERAGE_RULE: &str = "150 日均線規則";
+pub const SHORT_AVERAGE_DAYS: usize = 50;
+pub const LONG_SHORT_RULE: &str = "50 日均線多空規則";
+/// Assumed yearly cost of holding a short, as in the backtest.
+const SHORT_CARRY: f64 = 0.10;
 /// Fee and slippage for each change of position, as in the backtest.
 const COST: f64 = 0.0015;
 
@@ -47,6 +51,29 @@ fn result(entries: &[Entry]) -> (f64, f64) {
         _ => 1.0,
     };
     ((rule - 1.0) * 100.0, (hold - 1.0) * 100.0)
+}
+
+/// Percent gained at 1x by being long while invested and short otherwise. A position is
+/// sized when opened; changing sides pays to close and to open.
+fn long_short(entries: &[Entry]) -> f64 {
+    let Some(&first) = entries.first() else {
+        return 0.0;
+    };
+    let (mut opened, mut base, mut value) = (first, 1.0_f64, 1.0_f64);
+    for entry in &entries[1..] {
+        let moved = entry.price / opened.price - 1.0;
+        value = if opened.invested {
+            base * (1.0 + moved)
+        } else {
+            let years = (entry.date - opened.date).num_days() as f64 / 365.0;
+            (base * (1.0 - moved - SHORT_CARRY * years)).max(0.0)
+        };
+        if entry.invested != opened.invested {
+            value *= (1.0 - COST) * (1.0 - COST);
+            (opened, base) = (*entry, value);
+        }
+    }
+    (value - 1.0) * 100.0
 }
 
 fn read(path: &Path) -> std::io::Result<Vec<Entry>> {
@@ -86,11 +113,11 @@ fn append(path: &Path, entry: Entry, change: f64) -> std::io::Result<()> {
     )
 }
 
-/// Percent the newest close is above the average of the last [`AVERAGE_DAYS`], itself
-/// included, as in the backtest. `None` until there are that many.
-pub fn above_average(closes: &[f64]) -> Option<f64> {
-    let start = closes.len().checked_sub(AVERAGE_DAYS)?;
-    let average = closes[start..].iter().sum::<f64>() / AVERAGE_DAYS as f64;
+/// Percent the newest close is above the average of the last `days`, itself included, as
+/// in the backtest. `None` until there are that many.
+pub fn above_average(closes: &[f64], days: usize) -> Option<f64> {
+    let start = closes.len().checked_sub(days)?;
+    let average = closes[start..].iter().sum::<f64>() / days as f64;
     Some((closes.last()? / average - 1.0) * 100.0)
 }
 
@@ -126,8 +153,13 @@ pub fn line(
     let (Some(first), Some(last)) = (entries.first().copied(), entries.last().copied()) else {
         return format!("{rule}（紙上）：資料不足，尚未開始");
     };
+    let shorts = rule == LONG_SHORT_RULE;
     let before = entries.iter().rev().nth(1).map(|entry| entry.invested);
     let position = match (before, last.invested) {
+        (Some(false), true) if shorts => "今天轉為做多",
+        (Some(true), false) if shorts => "今天轉為做空",
+        (_, true) if shorts => "做多",
+        (_, false) if shorts => "做空",
         (Some(false), true) => "今天轉為持有",
         (Some(true), false) => "今天轉為空手",
         (_, true) => "持有",
@@ -139,7 +171,10 @@ pub fn line(
     } else {
         format!("{}/{} 之後無資料", last.date.month(), last.date.day())
     };
-    let (gained, hold) = result(&entries);
+    let (mut gained, hold) = result(&entries);
+    if shorts {
+        gained = long_short(&entries);
+    }
     format!(
         "{rule}（紙上）：{position}｜{}/{} 起 {gained:+.1}%，持有 {hold:+.1}%",
         first.date.month(),
@@ -185,13 +220,32 @@ mod tests {
     }
 
     #[test]
+    fn the_long_short_rule_gains_when_the_price_falls_while_short() {
+        let path = std::env::temp_dir().join(format!("ma50ls-paper-{}.tsv", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let show =
+            |d, signal, price| line(&path, LONG_SHORT_RULE, day(d), Some(signal), Some(price));
+        assert!(show(1, -1.0, 100.0).contains("：做空｜"));
+        // Down 20% while short, less one day of carry.
+        assert!(show(2, -1.0, 80.0).contains("+20.0%，持有 -20.0%"));
+        // Turning long pays both sides of the change.
+        let turned = show(3, 1.0, 80.0);
+        assert!(
+            turned.contains("今天轉為做多") && turned.contains("+19.6%"),
+            "{turned}"
+        );
+        assert!(show(4, 1.0, 88.0).contains("+31.5%，持有 -12.0%"));
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
     fn the_average_needs_all_its_days() {
-        assert_eq!(above_average(&[1.0; 149]), None);
-        assert_eq!(above_average(&[1.0; 150]), Some(0.0));
+        assert_eq!(above_average(&[1.0; 149], AVERAGE_DAYS), None);
+        assert_eq!(above_average(&[1.0; 150], AVERAGE_DAYS), Some(0.0));
         // Older closes do not count.
         let mut closes = vec![100.0; 10];
         closes.extend([1.0; 149]);
         closes.push(2.0);
-        assert!(above_average(&closes).unwrap() > 0.0);
+        assert!(above_average(&closes, AVERAGE_DAYS).unwrap() > 0.0);
     }
 }

@@ -56,9 +56,13 @@ pub struct Lane<B> {
 }
 
 fn blocked(days: usize, side: &str, code: &str) -> Message {
+    blocked_message("MA150", days, side, code)
+}
+
+pub(super) fn blocked_message(lane: &str, days: usize, side: &str, code: &str) -> Message {
     Message {
         kind: Kind::OrderBlocked,
-        key: format!("blocked:MA150:{code}"),
+        key: format!("blocked:{lane}:{code}"),
         text: render::order_blocked(&format!("MA{days}"), side, code, Utc::now()),
     }
 }
@@ -81,16 +85,16 @@ fn filled(client_id: &str, text: String) -> Message {
     }
 }
 
-fn database(error: impl std::fmt::Display) -> String {
+pub(super) fn database(error: impl std::fmt::Display) -> String {
     format!("database query failed: {error}")
 }
 
-fn decimal(bytes: Option<Vec<u8>>) -> Option<Dec> {
+pub(super) fn decimal(bytes: Option<Vec<u8>>) -> Option<Dec> {
     Dec::parse(&String::from_utf8_lossy(&bytes?))
 }
 
 /// `Some(true)` when the newest of `days` closes is above their average.
-fn above(closes: &[Dec], days: usize) -> Option<bool> {
+pub(super) fn above(closes: &[Dec], days: usize) -> Option<bool> {
     let newest = closes.first()?;
     if closes.len() != days {
         return None;
@@ -98,6 +102,33 @@ fn above(closes: &[Dec], days: usize) -> Option<bool> {
     let sum = closes.iter().fold(Dec::zero(), |sum, c| sum.add(c));
     let days = Dec::int(i64::try_from(days).ok()?);
     Some(newest.mul(&days).compare(&sum).is_gt())
+}
+
+/// Newest first, and only an unbroken run of `days` days ending at `open`.
+pub(super) async fn daily_closes(
+    store: &Store,
+    symbol: &str,
+    open: NaiveDateTime,
+    days: usize,
+) -> Result<Option<Vec<Dec>>, String> {
+    let back = i64::try_from(days.saturating_sub(1)).unwrap_or(0);
+    let rows: Vec<(Vec<u8>,)> = sqlx::query_as(
+        // The table has no unique key, so a day is counted once.
+        "SELECT CAST(CAST(MAX(close_price) AS CHAR) AS BINARY) FROM md_kline \
+         WHERE symbol = ? AND interval_code = '1d' AND source = 'binance' \
+         AND open_time BETWEEN ? AND ? GROUP BY open_time ORDER BY open_time DESC",
+    )
+    .bind(symbol)
+    .bind(stamp(open - TimeDelta::days(back)))
+    .bind(stamp(open))
+    .fetch_all(store.pool())
+    .await
+    .map_err(database)?;
+    let closes: Vec<Dec> = rows
+        .into_iter()
+        .filter_map(|(close,)| decimal(Some(close)))
+        .collect();
+    Ok((closes.len() == days).then_some(closes))
 }
 
 type Stored = (
@@ -155,28 +186,6 @@ impl<B: Broker> Lane<B> {
             quantity: decimal(quantity).unwrap_or_else(Dec::zero),
             realized: decimal(realized).unwrap_or_else(Dec::zero),
         }))
-    }
-
-    /// Newest first, and only an unbroken run of days ending at `open`.
-    async fn closes(&self, open: NaiveDateTime) -> Result<Option<Vec<Dec>>, String> {
-        let back = i64::try_from(self.config.days.saturating_sub(1)).unwrap_or(0);
-        let rows: Vec<(Vec<u8>,)> = sqlx::query_as(
-            // The table has no unique key, so a day is counted once.
-            "SELECT CAST(CAST(MAX(close_price) AS CHAR) AS BINARY) FROM md_kline \
-             WHERE symbol = ? AND interval_code = '1d' AND source = 'binance' \
-             AND open_time BETWEEN ? AND ? GROUP BY open_time ORDER BY open_time DESC",
-        )
-        .bind(SYMBOL)
-        .bind(stamp(open - TimeDelta::days(back)))
-        .bind(stamp(open))
-        .fetch_all(self.store.pool())
-        .await
-        .map_err(database)?;
-        let closes: Vec<Dec> = rows
-            .into_iter()
-            .filter_map(|(close,)| decimal(Some(close)))
-            .collect();
-        Ok((closes.len() == self.config.days).then_some(closes))
     }
 
     async fn mark(&self, id: i64, state: &str, client_id: &str) -> Result<(), String> {
@@ -388,7 +397,7 @@ impl<B: Broker> Lane<B> {
             return Ok(messages);
         }
         let days = self.config.days;
-        let closes = self.closes(open).await?;
+        let closes = daily_closes(&self.store, SYMBOL, open, days).await?;
         let Some(hold) = closes.and_then(|closes| above(&closes, days)) else {
             messages.push(blocked(days, "判斷", "MA150_HISTORY_INCOMPLETE"));
             return Ok(messages);

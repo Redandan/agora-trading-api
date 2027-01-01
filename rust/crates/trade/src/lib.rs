@@ -3,6 +3,7 @@
 
 mod broker;
 mod store;
+mod swap;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 
@@ -11,3 +12,4 @@ pub use broker::{
     NOT_CONNECTED,
 };
 pub use store::{stamp, Store};
+pub use swap::{SwapOrder, SwapRules, SWAP};

@@ -38,7 +38,7 @@ const REJECTED: [&str; 7] = [
     "51000", "51006", "51008", "51020", "51121", "51131", "51201",
 ];
 
-fn rejection(response: &Value) -> Option<String> {
+pub(crate) fn rejection(response: &Value) -> Option<String> {
     let first = &response["data"][0];
     let code = as_text(&first["sCode"]);
     (as_text(&response["code"]) == "1"
@@ -166,7 +166,7 @@ pub struct OkxBroker {
     fill_wait: Duration,
 }
 
-fn error(message: impl Into<String>) -> BrokerError {
+pub(crate) fn error(message: impl Into<String>) -> BrokerError {
     BrokerError(message.into(), None)
 }
 
@@ -181,7 +181,7 @@ fn client_order_id_ok(id: &str) -> Result<(), BrokerError> {
 }
 
 /// `assertOkxCode`.
-fn check_code(response: &Value) -> Result<(), BrokerError> {
+pub(crate) fn check_code(response: &Value) -> Result<(), BrokerError> {
     let code = match response.get("code") {
         None => "0".to_string(),
         Some(node) => as_text(node),
@@ -356,7 +356,12 @@ impl OkxBroker {
         self
     }
 
-    async fn send(&self, method: &str, path: &str, body: &str) -> Result<Value, BrokerError> {
+    pub(crate) async fn send(
+        &self,
+        method: &str,
+        path: &str,
+        body: &str,
+    ) -> Result<Value, BrokerError> {
         let timestamp = java_instant(Utc::now());
         let mut mac = Hmac::<Sha256>::new_from_slice(self.config.secret_key.as_bytes())
             .map_err(|_| error("OKX signing failed"))?;

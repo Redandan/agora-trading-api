@@ -157,6 +157,12 @@ impl Env {
                 notional_usdt: Dec::int(100),
                 max_signal_age_minutes: 15,
             },
+            short: short::Config {
+                enabled: false,
+                notional_usdt: Dec::int(100),
+                days: 150,
+                max_signal_age_minutes: 15,
+            },
             providers: vec!["binance".into(), "okx".into()],
             donchian_feed: false,
             gap_detector: false,
@@ -939,6 +945,10 @@ async fn less_btc_than_the_open_lots_is_reported_the_second_time() {
     let pending = "LOCAL_TRADINGVIEW_BTC_BASE:TV509:SELL_PENDING:CL=x";
     env.sql(&lot(2, pending, 1, "0.5")).await;
     env.sql(&lot(3, "filtered", 0, "0.5")).await;
+    // A short owes BTC rather than holding it.
+    env.sql(&lot(4, "LOCAL_MA_SHORT:OPEN:CL=s", 1, "0.5")).await;
+    env.sql("UPDATE bt_live_signal SET side = 'SHORT' WHERE bar_open_time = '2026-01-04'")
+        .await;
     env.fake.state().btc_available = Dec::lit("0.001");
     live.core.maintain().await;
     live.core.maintain().await;

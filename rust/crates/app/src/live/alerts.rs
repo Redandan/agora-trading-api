@@ -295,7 +295,8 @@ async fn booked_btc(core: &Core) -> Result<Dec, sqlx::Error> {
     let lots: Vec<(Option<Vec<u8>>, Vec<u8>)> = sqlx::query_as(
         "SELECT CAST(filter_reason AS BINARY), CAST(CAST(traded_qty AS CHAR) AS BINARY) \
          FROM bt_live_signal WHERE symbol = 'BTCUSDT' AND exit_time IS NULL \
-         AND auto_traded = 1 AND traded_qty IS NOT NULL",
+         AND auto_traded = 1 AND traded_qty IS NOT NULL \
+         AND (side IS NULL OR side <> 'SHORT')",
     )
     .fetch_all(core.store.pool())
     .await?;

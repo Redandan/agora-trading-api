@@ -307,6 +307,17 @@ impl Config {
         {
             return Err("TRADING_BTC_MA_NOTIONAL_USDT must be between 10 and 500".into());
         }
+        let short = live::short::Config {
+            enabled: flag("TRADING_BTC_MA_SHORT_ENABLED")?,
+            notional_usdt: decimal("TRADING_BTC_MA_SHORT_NOTIONAL_USDT", "100")?,
+            days: ma.days,
+            max_signal_age_minutes: ma.max_signal_age_minutes,
+        };
+        if short.notional_usdt.compare(&Dec::int(10)).is_lt()
+            || short.notional_usdt.compare(&Dec::int(500)).is_gt()
+        {
+            return Err("TRADING_BTC_MA_SHORT_NOTIONAL_USDT must be between 10 and 500".into());
+        }
         Ok(live::Settings {
             database_url: self.database_url.clone(),
             database_user: self.database_user.clone(),
@@ -316,6 +327,7 @@ impl Config {
             tv,
             dra,
             ma,
+            short,
             providers,
             // The Donchian lane is not ported, but its subscription still fills md_kline.
             donchian_feed: donchian == "SHADOW",

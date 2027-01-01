@@ -35,6 +35,7 @@ pub enum Fault {
 
 #[derive(Clone, Debug)]
 pub struct FakeOrder {
+    pub inst_id: String,
     pub ord_id: String,
     pub cl_ord_id: String,
     pub side: String,
@@ -62,6 +63,10 @@ pub struct FakeState {
     pub hide_lookups: u32,
     /// Every GET fails while true.
     pub reads_down: bool,
+    /// Contracts of `BTC-USDT-SWAP`, negative when short.
+    pub swap_position: Dec,
+    /// OKX `acctLv`.
+    pub account_level: &'static str,
     pub orders: BTreeMap<String, FakeOrder>,
     /// Every order POST body, in arrival order.
     pub posts: Vec<Value>,
@@ -142,14 +147,31 @@ fn place(state: &mut FakeState, body: &Value) -> Response {
         status = "live";
     }
     let buy = side == "buy";
-    let (fee, fee_ccy) = if buy {
+    let inst_id = field("instId");
+    let swap = inst_id.ends_with("-SWAP");
+    let (fee, fee_ccy) = if swap {
+        // One contract is 0.01 BTC.
+        (
+            filled
+                .mul(&Dec::lit("0.01"))
+                .mul(&price)
+                .mul(&Dec::lit("0.0005")),
+            "USDT",
+        )
+    } else if buy {
         (filled.mul(&state.fee_rate), "BTC")
     } else {
         (filled.mul(&price).mul(&state.fee_rate), "USDT")
     };
     let fee = fee.set_scale(8, Rounding::HalfUp);
     let value = filled.mul(&price).set_scale(8, Rounding::HalfUp);
-    if buy {
+    if swap {
+        state.swap_position = if buy {
+            state.swap_position.add(&filled)
+        } else {
+            state.swap_position.sub(&filled)
+        };
+    } else if buy {
         state.usdt_available = state.usdt_available.sub(&value);
         state.btc_available = state.btc_available.add(&filled).sub(&fee);
     } else {
@@ -161,6 +183,7 @@ fn place(state: &mut FakeState, body: &Value) -> Response {
     state.orders.insert(
         ord_id.clone(),
         FakeOrder {
+            inst_id,
             ord_id: ord_id.clone(),
             cl_ord_id: cl_ord_id.clone(),
             side,
@@ -214,7 +237,7 @@ fn read_order(state: &mut FakeState, query: &str) -> Response {
         state.fee_delay -= 1;
     }
     ok(json!([{
-        "instId": "BTC-USDT", "ordId": order.ord_id, "clOrdId": order.cl_ord_id,
+        "instId": order.inst_id, "ordId": order.ord_id, "clOrdId": order.cl_ord_id,
         "side": order.side, "ordType": order.ord_type, "state": order.state,
         "avgPx": order.avg_px, "accFillSz": order.acc_fill_sz,
         "fee": if fee_missing { "" } else { order.fee.as_str() },
@@ -233,6 +256,9 @@ async fn serve(
     let query = uri.query().unwrap_or("").to_string();
     let mut state = lock(&state);
     if method == Method::POST {
+        if path == "/api/v5/account/set-leverage" {
+            return ok(json!([{}]));
+        }
         if path != "/api/v5/trade/order" {
             return (StatusCode::NOT_FOUND, "no such path").into_response();
         }
@@ -247,6 +273,17 @@ async fn serve(
         "/api/v5/market/ticker" => ok(json!([{
             "instId": "BTC-USDT", "last": text(&state.price),
             "askPx": text(&state.price), "bidPx": text(&state.price), "ts": "1700000000000",
+        }])),
+        "/api/v5/account/config" => ok(json!([{
+            "acctLv": state.account_level, "posMode": "net_mode",
+        }])),
+        "/api/v5/account/positions" => ok(if state.swap_position.signum() == 0 {
+            json!([])
+        } else {
+            json!([{"instId": "BTC-USDT-SWAP", "pos": text(&state.swap_position)}])
+        }),
+        "/api/v5/public/instruments" if query.contains("instType=SWAP") => ok(json!([{
+            "instId": "BTC-USDT-SWAP", "ctVal": "0.01", "lotSz": "0.01", "minSz": "0.01",
         }])),
         "/api/v5/public/instruments" => ok(json!([{
             "instId": "BTC-USDT", "minSz": text(&state.min_size),
@@ -290,6 +327,8 @@ impl FakeOkx {
             fee_delay: 0,
             hide_lookups: 0,
             reads_down: false,
+            swap_position: Dec::zero(),
+            account_level: "2",
             orders: BTreeMap::new(),
             posts: Vec::new(),
         }));

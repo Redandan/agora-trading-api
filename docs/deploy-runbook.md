@@ -119,10 +119,10 @@ TRADING_BTC_MA_NOTIONAL_USDT=270
 
 最新 Binance 日線收盤高於最近 `TRADING_BTC_MA_DAYS`（20–150，預設 150）根收盤（含當天）的平均就持有 BTC，否則空手；最多一個部位，金額限 10–500 USDT。下單走同一個 OKX 帳戶，收盤超過 `TRADINGVIEW_LOCAL_LIVE_MAX_SIGNAL_AGE_MINUTES` 的日線不處理。買進只用交易帳戶的可用 USDT，不會從活期理財贖回；不足時不下單並通知。日線不足設定天數時不下單並通知。訊息顯示實際天數（例如 `MA50`），資料列標記、`clOrdId` 與原因代碼仍用 `MA150`，改天數不影響已持有部位的辨識。部位記在 `bt_live_signal`，`strategy_id=-10002`。送出結果不明時，開關開著會通知；照第 7 節查，`clOrdId` 是 `MA150B`／`MA150S` 加日期。
 
-均線做空（程式預設關閉，**尚未授權開啟**）：
+均線做空（2027-01-01 授權開啟，每筆 100 USDT；程式預設關閉）：
 
 ```bash
-TRADING_BTC_MA_SHORT_ENABLED=false
+TRADING_BTC_MA_SHORT_ENABLED=true
 TRADING_BTC_MA_SHORT_NOTIONAL_USDT=100
 ```
 

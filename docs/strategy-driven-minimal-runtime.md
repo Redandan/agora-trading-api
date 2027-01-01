@@ -143,8 +143,8 @@ explicitly configured DRA single-lot canary may be LIVE. The moving average
 lane (`TRADING_BTC_MA_ENABLED`, default off in code; length `TRADING_BTC_MA_DAYS`,
 default 150) was authorized LIVE on
 2026-12-30, and changed to 50 days with one 270 USDT position on 2026-12-31. Its
-short side on `BTC-USDT-SWAP` (`TRADING_BTC_MA_SHORT_ENABLED`) is implemented,
-default off and not yet authorized LIVE. All other strategies
+short side on `BTC-USDT-SWAP` (`TRADING_BTC_MA_SHORT_ENABLED`, default off in
+code) was authorized LIVE on 2027-01-01 with one 100 USDT position. All other strategies
 are preserved as `ARCHIVED`, `SHADOW`, or `PAPER`; they do not receive their
 own schedulers, execution services, or risk pipelines.
 
